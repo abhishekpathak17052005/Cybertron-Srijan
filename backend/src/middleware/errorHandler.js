@@ -8,7 +8,7 @@ export function errorHandler(err, _req, res, _next) {
     });
   }
 
-  const statusCode = err.statusCode || res.statusCode !== 200 ? res.statusCode : 500;
+  const statusCode = err.statusCode || (res.statusCode !== 200 ? res.statusCode : 500);
 
   res.status(statusCode >= 400 ? statusCode : 500).json({
     success: false,

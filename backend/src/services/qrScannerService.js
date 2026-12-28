@@ -1,11 +1,12 @@
-import {
+import zxing from "@zxing/library";
+const {
   MultiFormatReader,
   BarcodeFormat,
   DecodeHintType,
   RGBLuminanceSource,
   BinaryBitmap,
   HybridBinarizer,
-} from "@zxing/library";
+} = zxing;
 import sharp from "sharp";
 import { extractEmbeddedJpegFromPdf } from "./forensicService.js";
 

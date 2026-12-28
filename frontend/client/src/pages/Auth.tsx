@@ -61,12 +61,10 @@ export default function Auth({ mode, onNavigate, onLogin }: AuthProps) {
           <div className="public-eyebrow"><span /> PRIVATE BY DESIGN</div>
           <h1>{isLogin ? "Welcome back to clearer decisions." : "Build your private contract desk."}</h1>
           <p>{isLogin ? "Pick up where you left off. Your workspace is waiting with the clauses that need your attention." : "Start with one agreement. Leave with a map of what matters, what it costs, and what happens next."}</p>
-          <div className="auth-quote"><span>“</span><p>The fastest way to feel in control of a contract is to see the chain reaction before it starts.</p></div>
         </div>
 
         <Card className="auth-card">
           <CardHeader className="auth-card-header">
-            <div className="auth-project-name">LEGAL<span>LENS</span></div>
             <span className="auth-card-kicker">{isLogin ? "RETURNING WORKSPACE" : "NEW WORKSPACE"}</span>
             <CardTitle>{isLogin ? "Sign in to LegalLens" : "Create your LegalLens account"}</CardTitle>
             <CardDescription>{isLogin ? "Your contract intelligence, in one focused place." : "No credit card. No permanent document trail."}</CardDescription>

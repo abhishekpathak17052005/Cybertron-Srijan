@@ -7,6 +7,7 @@ import TaskReminder from "../models/TaskReminder.js";
 import { scheduleTaskReminders } from "../config/agenda.js";
 import { isConnected } from "../config/db.js";
 import { runFullAuthenticityAudit } from "./authenticityController.js";
+import { registerMemoryTasks } from "./taskController.js";
 
 // Session cache to support fast tab switching and session sharing
 const sessionCache = new Map();
@@ -126,10 +127,14 @@ export async function analyzeDocument(req, res, next) {
           savedTasks.push(taskDoc);
         } catch (dbErr) {
           console.warn("⚠️ [Analyze] Task save notice:", dbErr.message);
-          savedTasks.push({ ...taskDocData, _id: tempId });
+          const memTask = { ...taskDocData, _id: tempId };
+          registerMemoryTasks([memTask]);
+          savedTasks.push(memTask);
         }
       } else {
-        savedTasks.push({ ...taskDocData, _id: tempId });
+        const memTask = { ...taskDocData, _id: tempId };
+        registerMemoryTasks([memTask]);
+        savedTasks.push(memTask);
       }
     }
 

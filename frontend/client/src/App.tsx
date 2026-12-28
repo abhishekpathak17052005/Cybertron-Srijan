@@ -4,12 +4,11 @@ import {
   Bell,
   Bot,
   CheckCircle2,
-  ChevronDown,
-  Command,
   FileText,
   LayoutDashboard,
   Loader2,
   Network,
+  Search,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -59,7 +58,16 @@ function AppContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const handlePopState = () => setCurrentPath(window.location.pathname);
+    const handlePopState = () => {
+      const path = window.location.pathname;
+      setCurrentPath(path);
+      if (path === "/clause-intelligence") setActiveNav("Clause intelligence");
+      else if (path === "/clause-graph") setActiveNav("Clause graph");
+      else if (path === "/reminders") setActiveNav("Reminders");
+      else if (path === "/settings") setActiveNav("Settings");
+      else if (path === "/ai-analyzer") setActiveNav("AI Analyzer");
+      else if (path === "/workspace") setActiveNav("Overview");
+    };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
@@ -158,52 +166,38 @@ function AppContent() {
           </div>
         </div>
 
-        <div className="workspace-switcher" title={documentData.documentName}>
-          <div className="workspace-avatar">{userInitials}</div>
-          <div className="workspace-copy">
-            <span>{documentData.documentName || `${userProfile.name}'s Workspace`}</span>
-            <small>{documentData.summary?.documentType || "Personal workspace"}</small>
-          </div>
-          <ChevronDown size={15} className="muted-icon" />
-        </div>
-
         <nav className="main-nav" aria-label="Main navigation">
           <span className="nav-section-label">Workspace</span>
           {navItems.map(({ label, icon: Icon }) => (
             <button key={label} className={`nav-item ${activeNav === label ? "active" : ""}`} onClick={() => navigate(label)}>
-              <Icon size={16} strokeWidth={1.9} />
+              <Icon size={17} strokeWidth={1.9} />
               <span>{label}</span>
               {label === "Clause graph" && <span className="nav-count">{graphNodeCount}</span>}
             </button>
           ))}
           <span className="nav-section-label nav-section-spaced">Tools</span>
           <button className={`nav-item ${activeNav === "AI Analyzer" ? "active" : ""}`} onClick={() => navigate("AI Analyzer")}>
-            <Bot size={16} strokeWidth={1.9} />
+            <Bot size={17} strokeWidth={1.9} />
             <span>AI Analyzer</span>
-            <span className="nav-shortcut">⌘ A</span>
           </button>
           <button className="nav-item" onClick={() => setShowUpload(true)}>
-            <UploadCloud size={16} strokeWidth={1.9} />
-            <span>Analyze a document</span>
-            <span className="nav-shortcut">⌘ U</span>
+            <UploadCloud size={17} strokeWidth={1.9} />
+            <span>Analyze document</span>
           </button>
           <button className={`nav-item ${activeNav === "Reminders" ? "active" : ""}`} onClick={() => navigate("Reminders")}>
-            <Bell size={16} strokeWidth={1.9} />
+            <Bell size={17} strokeWidth={1.9} />
             <span>Reminders</span>
             {pendingTasksCount > 0 && <span className="nav-dot" />}
           </button>
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="privacy-seal">
-            <div className="privacy-icon"><ShieldCheck size={15} /></div>
-            <div>
-              <strong>Private by design</strong>
-              <span>Session expires in 23h 59m</span>
-            </div>
+          <div className="privacy-note">
+            <ShieldCheck size={14} />
+            <span>Zero-disk · 24h TTL</span>
           </div>
           <button className={`nav-item settings-item ${activeNav === "Settings" ? "active" : ""}`} onClick={() => navigate("Settings")}>
-            <Settings2 size={16} strokeWidth={1.9} />
+            <Settings2 size={17} strokeWidth={1.9} />
             <span>Settings</span>
           </button>
           <div className="user-row">
@@ -212,7 +206,6 @@ function AppContent() {
               <strong>{userProfile.name}</strong>
               <span>{userProfile.email || "Owner"}</span>
             </div>
-            <Command size={14} className="muted-icon" />
           </div>
         </div>
       </aside>
@@ -226,15 +219,13 @@ function AppContent() {
           </div>
           <div className="topbar-actions">
             <button className="search-trigger" onClick={() => navigate("Clause intelligence")}>
-              <Command size={14} />
-              <span>Search clauses</span>
-              <kbd>⌘ K</kbd>
+              <Search size={15} />
+              <span>Search clauses…</span>
             </button>
             <button className="icon-button" aria-label="Notifications" onClick={() => navigate("Reminders")}>
               <Bell size={17} />
               {pendingTasksCount > 0 && <span className="notification-pip" />}
             </button>
-            <button className="top-avatar">{userInitials}</button>
           </div>
         </header>
         {page}

@@ -253,7 +253,8 @@ export default function ClauseIntelligence() {
           <button
             className="detail-action"
             onClick={() => {
-              window.location.assign("/clause-graph");
+              window.history.pushState({}, "", "/clause-graph");
+              window.dispatchEvent(new PopStateEvent("popstate"));
             }}
           >
             <FileText size={15} /> View in Clause Graph <ArrowUpRight size={14} />

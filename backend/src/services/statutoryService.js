@@ -12,7 +12,7 @@ function getGenAI() {
 }
 
 function getModelName() {
-  return process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  return process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
 }
 
 /**

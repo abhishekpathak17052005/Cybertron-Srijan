@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import sharp from "sharp";
 
 let genAI = null;
 
@@ -12,7 +13,71 @@ function getGenAI() {
 }
 
 function getModelName() {
-  return process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  return process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
+}
+
+function getModelFallbackChain() {
+  const primary = getModelName();
+  return [...new Set([primary, "gemini-flash-latest", "gemini-3.1-flash-lite"])];
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientError(error) {
+  const msg = error?.message || "";
+  return (
+    msg.includes("503") ||
+    msg.includes("429") ||
+    msg.includes("500") ||
+    msg.includes("Service Unavailable") ||
+    msg.includes("high demand") ||
+    msg.includes("RESOURCE_EXHAUSTED")
+  );
+}
+
+async function generateWithFallback(client, generationConfig, input) {
+  const models = getModelFallbackChain();
+  let lastError;
+  for (let i = 0; i < models.length; i++) {
+    const modelName = models[i];
+    const model = client.getGenerativeModel({
+      model: modelName,
+      ...(generationConfig ? { generationConfig } : {}),
+    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        return await model.generateContent(input);
+      } catch (error) {
+        lastError = error;
+        if (!isTransientError(error)) {
+          throw error;
+        }
+        console.warn(`⏳ [Gemini] ${modelName} transient error (attempt ${attempt}/2): ${error.message?.slice(0, 120)}`);
+        if (attempt < 2) {
+          await sleep(1200);
+        }
+      }
+    }
+    if (i < models.length - 1) {
+      console.warn(`🔄 [Gemini] Switching fallback model to ${models[i + 1]}...`);
+    }
+  }
+  throw lastError;
+}
+
+async function prepareImageForGemini(imageBuffer, mimeType) {
+  try {
+    const optimized = await sharp(imageBuffer)
+      .rotate()
+      .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 84 })
+      .toBuffer();
+    return { buffer: optimized, mimeType: "image/jpeg" };
+  } catch {
+    return { buffer: imageBuffer, mimeType: mimeType || "image/png" };
+  }
 }
 
 /**
@@ -34,148 +99,95 @@ export async function analyzeDocument({ text, isImage, imageBuffer, mimeType, fi
     },
   });
 
-  const prompt = `You are LegalLens, an elite legal intelligence and contract risk reasoning system.
-Analyze the following legal agreement with extreme precision. Answer:
-1. "What does this mean for the signer financially and operationally?"
-2. "What could happen under critical dispute or exit scenarios?"
-3. "Which clauses conflict, override, or trigger penalties across the contract?"
+  const prompt = `You are LegalLens, an elite document intelligence and risk reasoning system.
+Analyze the uploaded document with extreme precision based ONLY on what is actually visible or written in the document.
+IMPORTANT:
+- Identify the ACTUAL document type (e.g., Rental Agreement, Commercial Lease, NDA, 10th Standard Marksheet, Academic Certificate, Invoice, ID Card, Receipt, etc.).
+- NEVER invent clauses, rent, deposits, penalties, or dates that are not present in the document.
+- If the document is a marksheet/certificate/academic record or non-financial document, extract its REAL sections (e.g., Candidate Details, Issuing Board, Roll/Seat Number, Subject-wise Marks/Grades, Total/Percentage, Result Status, Date of Issue) as "clauses", keep risk scores low/accurate, and leave financialLedger arrays empty ([]).
 
-Document Filename: ${filename || "Agreement"}
+Document Filename: ${filename || "Document"}
 Estimated Pages: ${pageCount || 1}
 
 Return a STRICT, VALID JSON object with the EXACT following structure:
 {
-  "documentType": "e.g. Residential Rental Agreement / Commercial Lease / NDA / Master Services Agreement",
-  "fairnessScore": 72, // Integer 0 to 100 (0 = extremely one-sided against user, 100 = completely balanced)
-  "bias": "e.g. Landlord-Biased / Counterparty-Favored / Balanced / Tenant-Favorable",
-  "clauseCount": 24, // Total number of distinct clauses identified
-  "executiveSummary": "A concise 2-3 sentence executive understanding of the agreement, key operational constraints, and main risks.",
+  "documentType": "Exact type of this uploaded document",
+  "fairnessScore": 75,
+  "bias": "Brief neutral descriptor (e.g. Verified Official Record, Balanced, Counterparty-Favored)",
+  "clauseCount": 6,
+  "executiveSummary": "A clear 2-3 sentence summary strictly describing what this specific document contains (names, IDs, key facts, amounts or grades, dates, and main findings).",
   "riskScorecard": {
-    "overallScore": 68, // Integer 0 to 100 overall exposure rating
-    "verdict": "Elevated exposure", // e.g. Elevated exposure / Moderate risk / Low exposure
-    "headline": "Three clauses need your attention before the next renewal window.",
+    "overallScore": 25,
+    "verdict": "Low exposure",
+    "headline": "Short 1-sentence headline tailored to this exact document.",
     "breakdown": {
-      "termination": 82, // 0-100 percentage risk
-      "financial": 74,
-      "liability": 48,
-      "deposit": 31
+      "termination": 0,
+      "financial": 0,
+      "liability": 0,
+      "deposit": 0
     }
   },
   "financialLedger": {
-    "fixedCommitments": [
-      {
-        "item": "Monthly Rent",
-        "frequency": "Monthly",
-        "amount": "₹25,000",
-        "clauseRef": "Clause 04",
-        "page": 2
-      }
-    ],
-    "contingentLiabilities": [
-      {
-        "item": "Early Exit Penalty",
-        "amount": "₹20,000",
-        "clauseRef": "Clause 21",
-        "trigger": "Triggered if early termination notice is not served within 60 days.",
-        "page": 8
-      }
-    ]
+    "fixedCommitments": [],
+    "contingentLiabilities": []
   },
   "obligations": {
-    "user": [
-      {
-        "action": "60-day written notice",
-        "clauseRef": "Clause 12",
-        "detail": "Must be served in writing prior to lease termination",
-        "tone": "coral" // coral for strict/critical, amber for review, lime for routine
-      },
-      {
-        "action": "Monthly rent · ₹25,000",
-        "clauseRef": "Clause 04",
-        "detail": "Payable on or before the 5th of each calendar month",
-        "tone": "lime"
-      }
-    ],
-    "counterparty": [
-      {
-        "action": "Return deposit in 30 days",
-        "clauseRef": "Clause 18",
-        "detail": "Subject to verified structural damages deduction",
-        "isWarning": false
-      },
-      {
-        "action": "Unilateral rent revision",
-        "clauseRef": "Clause 07",
-        "detail": "Permitted with 30 days notice upon renewal",
-        "isWarning": true
-      }
-    ]
+    "user": [],
+    "counterparty": []
   },
   "clauses": [
     {
-      "clauseId": "CLAUSE_12",
-      "title": "Termination and notice period",
-      "category": "Termination",
-      "riskLevel": "HIGH", // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
-      "score": 82,
-      "pageNumber": 5,
-      "clauseText": "Verbatim or accurate text of clause",
-      "plainLanguage": "Plain English summary explaining operational impact, rights, and hidden traps.",
-      "connectedClauses": ["CLAUSE_07", "CLAUSE_21"],
+      "clauseId": "SECTION_01",
+      "title": "Short title of this real section or clause",
+      "category": "Category (e.g. Identity, Academics, Marks, Verification, Termination, Financial, Deposit, Term, Liability)",
+      "riskLevel": "LOW",
+      "score": 15,
+      "pageNumber": 1,
+      "clauseText": "Accurate verbatim text/values extracted from this section of the document",
+      "plainLanguage": "Plain English explanation of what this section means.",
+      "connectedClauses": [],
       "financials": {
-        "isExplicit": true,
+        "isExplicit": false,
         "statedAmount": null,
-        "contingentPenalty": "₹20,000"
+        "contingentPenalty": null
       },
       "obligations": {
-        "assignedTo": "User",
-        "action": "Submit written notice 60 days in advance"
+        "assignedTo": "Holder / User / Counterparty",
+        "action": "Relevant takeaway or action"
       }
     }
   ],
   "dag": {
     "nodes": [
-      { "id": "CLAUSE_07", "label": "CLAUSE 07", "title": "Renewal", "risk": "MEDIUM", "category": "Term", "tone": "neutral" },
-      { "id": "CLAUSE_12", "label": "CLAUSE 12", "title": "Termination", "risk": "HIGH", "category": "Termination", "tone": "coral" },
-      { "id": "CLAUSE_18", "label": "CLAUSE 18", "title": "Deposit", "risk": "MEDIUM", "category": "Deposit", "tone": "amber" },
-      { "id": "CLAUSE_21", "label": "CLAUSE 21", "title": "Penalty", "risk": "HIGH", "category": "Financial", "tone": "coral" }
+      { "id": "SECTION_01", "label": "SECTION 01", "title": "Short Node Title", "risk": "LOW", "category": "Identity", "tone": "lime" }
     ],
-    "edges": [
-      { "source": "CLAUSE_07", "target": "CLAUSE_12", "relation": "CONDITIONS", "type": "solid" },
-      { "source": "CLAUSE_12", "target": "CLAUSE_18", "relation": "DEDUCTS", "type": "solid" },
-      { "source": "CLAUSE_12", "target": "CLAUSE_21", "relation": "TRIGGERS", "type": "solid" },
-      { "source": "CLAUSE_07", "target": "CLAUSE_21", "relation": "DEPENDS", "type": "dashed" }
-    ]
+    "edges": []
   },
-  "tasks": [
-    {
-      "title": "Serve 60-day termination notice",
-      "clauseRef": "Clause 12 · Page 5",
-      "description": "Deadline to submit written notice if not renewing agreement.",
-      "deadline": "2027-01-30T18:30:00.000Z", // Future ISO 8601 date
-      "financialImpact": "₹20,000 penalty if missed",
-      "tone": "coral"
-    }
-  ]
+  "tasks": []
 }
 
 Document Content:
-${text ? text.slice(0, 50000) : "[Multimodal Image Provided]"}`;
+${text ? text.slice(0, 50000) : "[Multimodal Image Provided - read all text directly from the image]"}`;
 
   try {
+    const jsonConfig = {
+      responseMimeType: "application/json",
+      temperature: 0.1,
+    };
     let result;
     if (isImage && imageBuffer) {
-      result = await model.generateContent([
+      const prepared = await prepareImageForGemini(imageBuffer, mimeType);
+      result = await generateWithFallback(client, jsonConfig, [
         prompt,
         {
           inlineData: {
-            data: imageBuffer.toString("base64"),
-            mimeType: mimeType || "image/png",
+            data: prepared.buffer.toString("base64"),
+            mimeType: prepared.mimeType,
           },
         },
       ]);
     } else {
-      result = await model.generateContent(prompt);
+      result = await generateWithFallback(client, jsonConfig, prompt);
     }
 
     const responseText = result.response.text();
@@ -183,7 +195,13 @@ ${text ? text.slice(0, 50000) : "[Multimodal Image Provided]"}`;
     return parsed;
   } catch (error) {
     console.error("❌ [Gemini] Analysis generation error:", error.message);
-    return generateFallbackAnalysis(text, filename, pageCount);
+    const wrapped = new Error(
+      isTransientError(error)
+        ? "Gemini AI is temporarily busy (high demand). Please wait a few seconds and try uploading again."
+        : `Document analysis failed: ${error.message}`
+    );
+    wrapped.statusCode = isTransientError(error) ? 503 : 502;
+    throw wrapped;
   }
 }
 
@@ -267,8 +285,7 @@ Generate a concise, authoritative answer.`;
   }
 
   try {
-    const model = client.getGenerativeModel({ model: getModelName() });
-    const result = await model.generateContent(prompt);
+    const result = await generateWithFallback(client, null, prompt);
     const answer = result.response.text();
 
     const citations = retrievedClauses.map((c) => ({

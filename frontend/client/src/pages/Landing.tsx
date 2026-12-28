@@ -58,8 +58,6 @@ export default function Landing({ onNavigate }: LandingProps) {
         </div>
       </section>
 
-      <section className="landing-marquee"><span>Less scanning. More understanding.</span><span>From document to decision.</span><span>Know what the contract can cost.</span></section>
-
       <section className="landing-section" id="how-it-works">
         <div className="section-intro"><div className="public-eyebrow"><span /> A BETTER WAY THROUGH THE AGREEMENT</div><h2>One document. <em>A much clearer picture.</em></h2><p>LegalLens gives every important sentence a place in the bigger story.</p></div>
         <div className="feature-grid">

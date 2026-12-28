@@ -5,7 +5,6 @@ import {
   Check,
   Clock3,
   Mail,
-  MoreHorizontal,
   Plus,
   Send,
   ShieldCheck,
@@ -109,9 +108,6 @@ export default function Reminders() {
               <span className="section-kicker">UPCOMING OBLIGATIONS</span>
               <h2>Task timeline</h2>
             </div>
-            <button className="panel-menu" aria-label="Timeline menu">
-              <MoreHorizontal size={18} />
-            </button>
           </div>
 
           <div className="task-list">

@@ -14,7 +14,6 @@ import {
   Layers,
   Loader2,
   Mic,
-  MoreHorizontal,
   Play,
   Plus,
   QrCode,
@@ -67,7 +66,6 @@ function AnimatedMetric({ label, value, detail, tone, trend, delay }: MetricProp
     <article className={`metric-card ${tone}`} style={{ animationDelay: `${delay}ms` }}>
       <div className="metric-topline">
         <span>{label}</span>
-        <span className="metric-live"><i /> live</span>
       </div>
       <div className="metric-number">
         {prefix}{shown}{suffix}
@@ -142,7 +140,7 @@ export default function Home({ onUpload }: HomeProps) {
       const match = item.amount.replace(/[^0-9]/g, "");
       if (match) sum += parseInt(match, 10);
     });
-    return sum > 0 ? `₹${sum.toLocaleString("en-IN")}` : "₹25,000";
+    return sum > 0 ? `₹${sum.toLocaleString("en-IN")}` : "₹0";
   }, [documentData]);
 
   const contingentTotal = useMemo(() => {
@@ -152,7 +150,7 @@ export default function Home({ onUpload }: HomeProps) {
       const match = item.amount.replace(/[^0-9]/g, "");
       if (match) sum += parseInt(match, 10);
     });
-    return sum > 0 ? `₹${sum.toLocaleString("en-IN")}` : "₹20,000";
+    return sum > 0 ? `₹${sum.toLocaleString("en-IN")}` : "₹0";
   }, [documentData]);
 
   // Attention queue: high & medium risk clauses
@@ -246,7 +244,7 @@ export default function Home({ onUpload }: HomeProps) {
       <section className="hero-row animate-in">
         <div>
           <div className="eyebrow">
-            <span className="eyebrow-line" /> CONTRACT PULSE · LIVE INTELLIGENCE
+            <span className="eyebrow-line" /> CONTRACT OVERVIEW
           </div>
           <h1>
             Good morning, Om<span className="lime-dot">.</span>
@@ -291,12 +289,7 @@ export default function Home({ onUpload }: HomeProps) {
             <span>{documentData.summary?.documentType || "Contract"}</span>
             <span>·</span>
             <span>{documentData.summary?.clauseCount || 24} clauses mapped</span>
-            <span>·</span>
-            <span>Zero-Disk RAM Buffer</span>
           </div>
-        </div>
-        <div className="document-privacy">
-          <span className="privacy-mini">⌁</span> Session-scoped (24h TTL) <ChevronRight size={15} />
         </div>
       </section>
  
@@ -412,9 +405,6 @@ export default function Home({ onUpload }: HomeProps) {
               <span className="section-kicker">01 · Risk scorecard</span>
               <h2>Where you carry the weight</h2>
             </div>
-            <button className="panel-menu" aria-label="Risk panel actions">
-              <MoreHorizontal size={18} />
-            </button>
           </div>
           <div className="risk-summary">
             <div className="risk-gauge">
@@ -518,7 +508,7 @@ export default function Home({ onUpload }: HomeProps) {
               </div>
             );
           })}
-          <button className="expand-button" onClick={() => window.location.assign("/clause-intelligence")}>
+          <button className="expand-button" onClick={() => { window.history.pushState({}, "", "/clause-intelligence"); window.dispatchEvent(new PopStateEvent("popstate")); }}>
             View all obligations in Clause Intelligence <ArrowUpRight size={14} />
           </button>
         </div>
@@ -531,7 +521,7 @@ export default function Home({ onUpload }: HomeProps) {
               <span className="section-kicker">03 · Clause relationship map</span>
               <h2>Nothing exists in isolation</h2>
             </div>
-            <button className="text-link" onClick={() => window.location.assign("/clause-graph")}>
+            <button className="text-link" onClick={() => { window.history.pushState({}, "", "/clause-graph"); window.dispatchEvent(new PopStateEvent("popstate")); }}>
               Open graph <ArrowUpRight size={14} />
             </button>
           </div>
@@ -602,7 +592,7 @@ export default function Home({ onUpload }: HomeProps) {
               </button>
             ))}
           </div>
-          <button className="expand-button" onClick={() => window.location.assign("/clause-intelligence")}>
+          <button className="expand-button" onClick={() => { window.history.pushState({}, "", "/clause-intelligence"); window.dispatchEvent(new PopStateEvent("popstate")); }}>
             View all {documentData.clauses?.length || 24} clauses <ArrowUpRight size={14} />
           </button>
         </div>
@@ -673,7 +663,7 @@ export default function Home({ onUpload }: HomeProps) {
               <span className="section-kicker">06 · Deadline radar</span>
               <h2>Don’t miss the moment</h2>
             </div>
-            <button className="text-link" onClick={() => window.location.assign("/reminders")}>
+            <button className="text-link" onClick={() => { window.history.pushState({}, "", "/reminders"); window.dispatchEvent(new PopStateEvent("popstate")); }}>
               Manage radar <ArrowUpRight size={14} />
             </button>
           </div>
@@ -792,15 +782,6 @@ export default function Home({ onUpload }: HomeProps) {
           </button>
         </div>
       </section>
-
-      <footer className="dashboard-footer">
-        <span>
-          <span className="footer-mark">◌</span> LegalLens / Private intelligence layer
-        </span>
-        <span>
-          All analysis is grounded in your uploaded document · Zero-disk in-memory guarantee
-        </span>
-      </footer>
 
       {/* Forensic Audit Deep Inspection Modal */}
       {showForensicModal && documentData.authenticityAudit && (

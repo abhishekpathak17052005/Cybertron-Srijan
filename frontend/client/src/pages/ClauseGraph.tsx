@@ -263,7 +263,10 @@ export default function ClauseGraph() {
 
           <button
             className="detail-action"
-            onClick={() => window.location.assign("/clause-intelligence")}
+            onClick={() => {
+              window.history.pushState({}, "", "/clause-intelligence");
+              window.dispatchEvent(new PopStateEvent("popstate"));
+            }}
           >
             Open in Clause Intelligence <ArrowUpRight size={14} />
           </button>

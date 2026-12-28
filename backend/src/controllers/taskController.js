@@ -8,6 +8,18 @@ import { nanoid } from "nanoid";
 const memoryTasks = new Map();
 
 /**
+ * Register tasks created during document analysis when DB is offline
+ */
+export function registerMemoryTasks(tasks = []) {
+  for (const task of tasks) {
+    const id = task._id ? task._id.toString() : task.id;
+    if (id) {
+      memoryTasks.set(id, task);
+    }
+  }
+}
+
+/**
  * GET /api/tasks/action
  * Handles one-click HMAC action URLs from emails: ?taskId=...&action=done|snooze&token=...
  */
@@ -307,4 +319,4 @@ function renderActionHtml({ title, message, status, taskTitle }) {
   `;
 }
 
-export default { handleAction, getTasks, createTask, toggleTask };
+export default { handleAction, getTasks, createTask, toggleTask, registerMemoryTasks };

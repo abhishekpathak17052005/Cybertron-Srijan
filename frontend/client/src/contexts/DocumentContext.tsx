@@ -432,7 +432,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     try {
       const stepTimer1 = setTimeout(() => {
         setUploadProgress(40);
-        setUploadStage("Gemini 3.5 Flash extracting structured clauses & risk...");
+        setUploadStage("Gemini AI extracting structured clauses & risk...");
       }, 1500);
 
       const stepTimer2 = setTimeout(() => {
@@ -509,7 +509,8 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     } catch (err: any) {
       console.error(err);
-      setUploadError(err.message || "Failed to analyze document");
+      const serverMsg = err?.response?.data?.error || err?.message || "Failed to analyze document";
+      setUploadError(serverMsg);
       setIsAnalyzing(false);
       return false;
     }
