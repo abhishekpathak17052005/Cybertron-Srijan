@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -6,87 +6,161 @@ import {
   CircleHelp,
   GitBranch,
   Maximize2,
+  Minimize2,
   Minus,
   Plus,
   RotateCcw,
   Sparkles,
+  X,
 } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
+
+type PositionedNode = {
+  id: string;
+  label: string;
+  title: string;
+  risk?: string;
+  tone: "coral" | "amber" | "lime" | "neutral";
+  px: number; // 0..1000 SVG/percentage coordinate x
+  py: number; // 0..600 SVG/percentage coordinate y
+};
+
+const normId = (id: string) => (id || "").replace(/[\s_-]+/g, "_").toUpperCase();
+
+function parsePercent(val: string | undefined, fallback: number): number {
+  if (!val) return fallback;
+  const n = parseFloat(val);
+  return Number.isFinite(n) ? n : fallback;
+}
 
 export default function ClauseGraph() {
   const { documentData } = useDocument();
   const rawNodes = documentData.dag?.nodes || [];
   const edges = documentData.dag?.edges || [];
 
-  // Provide deterministic positions for nodes if not explicitly laid out
-  const nodes = useMemo(() => {
-    if (rawNodes.length === 0) {
-      return [
-        { id: "CLAUSE 04", title: "Rent", x: "9%", y: "15%", tone: "neutral" as const },
-        { id: "CLAUSE 07", title: "Renewal", x: "9%", y: "62%", tone: "neutral" as const },
-        { id: "CLAUSE 12", title: "Termination", x: "39%", y: "34%", tone: "coral" as const },
-        { id: "CLAUSE 18", title: "Deposit", x: "72%", y: "13%", tone: "amber" as const },
-        { id: "CLAUSE 21", title: "Penalty", x: "72%", y: "61%", tone: "coral" as const },
-        { id: "CLAUSE 24", title: "Disputes", x: "39%", y: "78%", tone: "lime" as const },
-      ];
-    }
-
-    const defaultCoords = [
-      { x: "9%", y: "15%" },
-      { x: "9%", y: "62%" },
-      { x: "39%", y: "34%" },
-      { x: "72%", y: "13%" },
-      { x: "72%", y: "61%" },
-      { x: "39%", y: "78%" },
-      { x: "55%", y: "20%" },
-      { x: "55%", y: "70%" },
+  const initialNodes = useMemo<PositionedNode[]>(() => {
+    const fallback = [
+      { id: "CLAUSE 04", title: "Rent", tone: "neutral" as const, px: 140, py: 120 },
+      { id: "CLAUSE 07", title: "Renewal", tone: "neutral" as const, px: 140, py: 380 },
+      { id: "CLAUSE 12", title: "Termination", tone: "coral" as const, px: 470, py: 245 },
+      { id: "CLAUSE 18", title: "Deposit", tone: "amber" as const, px: 790, py: 120 },
+      { id: "CLAUSE 21", title: "Penalty", tone: "coral" as const, px: 790, py: 380 },
+      { id: "CLAUSE 24", title: "Disputes", tone: "lime" as const, px: 470, py: 475 },
     ];
 
-    return rawNodes.map((n, i) => ({
-      ...n,
-      label: n.label || n.id,
-      x: n.x || defaultCoords[i % defaultCoords.length]?.x || `${15 + (i * 20) % 70}%`,
-      y: n.y || defaultCoords[i % defaultCoords.length]?.y || `${20 + (i * 25) % 65}%`,
-      tone: n.tone || (n.risk === "HIGH" ? "coral" : n.risk === "MEDIUM" ? "amber" : "neutral"),
-    }));
+    if (rawNodes.length === 0) {
+      return fallback.map((n) => ({ ...n, label: n.id, risk: n.tone === "coral" ? "HIGH" : "LOW" }));
+    }
+
+    const cols = Math.max(2, Math.min(3, Math.ceil(Math.sqrt(rawNodes.length))));
+    const rows = Math.ceil(rawNodes.length / cols);
+
+    return rawNodes.map((n, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const defaultX = cols === 1 ? 500 : 140 + (col / (cols - 1)) * 680;
+      const defaultY = rows === 1 ? 280 : 120 + (row / (rows - 1)) * 340;
+      const px = n.x ? (parsePercent(n.x, 50) / 100) * 1000 : defaultX;
+      const py = n.y ? (parsePercent(n.y, 50) / 100) * 600 : defaultY;
+      const tone =
+        n.tone || (n.risk === "HIGH" || n.risk === "CRITICAL" ? "coral" : n.risk === "MEDIUM" ? "amber" : "neutral");
+
+      return {
+        id: n.id,
+        label: n.label || n.id.replaceAll("_", " "),
+        title: n.title || n.id,
+        risk: n.risk,
+        tone,
+        px: Math.max(90, Math.min(910, px)),
+        py: Math.max(70, Math.min(520, py)),
+      };
+    });
   }, [rawNodes]);
 
-  const [selectedId, setSelectedId] = useState<string>(() => nodes[0]?.id || "CLAUSE 12");
+  const [positions, setPositions] = useState<Record<string, { px: number; py: number }>>({});
+  const [selectedId, setSelectedId] = useState<string>(() => initialNodes[0]?.id || "CLAUSE 12");
+  const [zoom, setZoom] = useState(1);
+  const [showHelp, setShowHelp] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
+
+  const nodes = useMemo<PositionedNode[]>(() => {
+    return initialNodes.map((n) => {
+      const override = positions[n.id];
+      return override ? { ...n, px: override.px, py: override.py } : n;
+    });
+  }, [initialNodes, positions]);
 
   const selectedNode = useMemo(() => {
-    return nodes.find((n) => n.id === selectedId) || nodes[0] || {
-      id: "CLAUSE 12",
-      title: "Termination",
-      tone: "coral",
-      risk: "HIGH",
-    };
+    return nodes.find((n) => normId(n.id) === normId(selectedId)) || nodes[0];
   }, [nodes, selectedId]);
 
-  // Outbound and Inbound connections for selected node
+  const nodeByNormId = useMemo(() => {
+    const map = new Map<string, PositionedNode>();
+    nodes.forEach((n) => map.set(normId(n.id), n));
+    return map;
+  }, [nodes]);
+
   const outboundEdges = useMemo(() => {
-    return edges.filter(
-      (e) =>
-        e.source.replace("_", " ") === selectedNode.id.replace("_", " ") ||
-        e.source === selectedNode.id
-    );
+    if (!selectedNode) return [];
+    return edges.filter((e) => normId(e.source) === normId(selectedNode.id));
   }, [edges, selectedNode]);
 
   const inboundEdges = useMemo(() => {
-    return edges.filter(
-      (e) =>
-        e.target.replace("_", " ") === selectedNode.id.replace("_", " ") ||
-        e.target === selectedNode.id
-    );
+    if (!selectedNode) return [];
+    return edges.filter((e) => normId(e.target) === normId(selectedNode.id));
   }, [edges, selectedNode]);
 
-  const directEdges = useMemo(
-    () => edges.filter((e) => e.type !== "dashed"),
-    [edges]
-  );
-  const inferredEdges = useMemo(
-    () => edges.filter((e) => e.type === "dashed"),
-    [edges]
-  );
+  const connectedNormIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!selectedNode) return set;
+    set.add(normId(selectedNode.id));
+    outboundEdges.forEach((e) => set.add(normId(e.target)));
+    inboundEdges.forEach((e) => set.add(normId(e.source)));
+    return set;
+  }, [selectedNode, outboundEdges, inboundEdges]);
+
+  const directEdges = useMemo(() => edges.filter((e) => e.type !== "dashed"), [edges]);
+  const inferredEdges = useMemo(() => edges.filter((e) => e.type === "dashed"), [edges]);
+
+  const handlePointerDown = (e: React.PointerEvent, node: PositionedNode) => {
+    e.stopPropagation();
+    setSelectedId(node.id);
+    dragRef.current = {
+      id: node.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: node.px,
+      origY: node.py,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    const drag = dragRef.current;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!drag || !rect) return;
+    const dx = ((e.clientX - drag.startX) / (rect.width * zoom)) * 1000;
+    const dy = ((e.clientY - drag.startY) / (rect.height * zoom)) * 600;
+    setPositions((prev) => ({
+      ...prev,
+      [drag.id]: {
+        px: Math.max(80, Math.min(920, drag.origX + dx)),
+        py: Math.max(60, Math.min(540, drag.origY + dy)),
+      },
+    }));
+  };
+
+  const handlePointerUp = () => {
+    dragRef.current = null;
+  };
+
+  const resetLayout = () => {
+    setPositions({});
+    setZoom(1);
+    setSelectedId(initialNodes[0]?.id || "CLAUSE 12");
+  };
 
   return (
     <div className="page-content page-enter graph-page">
@@ -98,21 +172,36 @@ export default function ClauseGraph() {
           <h1>
             See the <span className="lime-dot">chain reaction.</span>
           </h1>
-          <p>
-            Explore how one clause can trigger rights, obligations, and financial consequences elsewhere.
-          </p>
+          <p>Drag nodes to reorganize, zoom freely, and click any clause to trace its direct and inferred dependencies.</p>
         </div>
-        <button
-          className="ghost-button"
-          onClick={() =>
-            alert(
-              "How the Graph Works:\n\n1. Solid Lines represent explicit contractual triggers.\n2. Dashed Lines represent statutory or inferred dependencies.\n3. Nodes are color-coded by exposure risk level."
-            )
-          }
-        >
-          <CircleHelp size={15} /> How this works
+        <button className="ghost-button" onClick={() => setShowHelp((v) => !v)}>
+          <CircleHelp size={15} /> {showHelp ? "Hide guide" : "How this works"}
         </button>
       </div>
+
+      {showHelp && (
+        <div
+          className="panel"
+          style={{
+            marginBottom: "16px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "16px",
+            padding: "16px 20px",
+            borderColor: "rgba(229,138,43,.3)",
+          }}
+        >
+          <div style={{ fontSize: "13.5px", color: "#c2c8be", lineHeight: 1.55 }}>
+            <strong style={{ color: "var(--cream)" }}>Solid amber lines</strong> indicate explicit contractual triggers.{" "}
+            <strong style={{ color: "var(--cream)" }}>Dashed lines</strong> indicate inferred or statutory dependencies.
+            Click any node to highlight its connected chain, or drag nodes to inspect dense clusters.
+          </div>
+          <button className="icon-button" onClick={() => setShowHelp(false)} aria-label="Close guide">
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       <div className="graph-stats">
         <div>
@@ -121,68 +210,128 @@ export default function ClauseGraph() {
         </div>
         <div>
           <ArrowDownRight size={16} />
-          <span>{directEdges.length || 4} direct edges</span>
+          <span>{directEdges.length} direct edges</span>
         </div>
         <div>
           <Sparkles size={16} />
-          <span>{inferredEdges.length || 1} inferred dependencies</span>
+          <span>{inferredEdges.length} inferred dependencies</span>
         </div>
         <div className="graph-status">
-          <i /> Graph is live
+          <i /> Zoom {Math.round(zoom * 100)}%
         </div>
       </div>
 
-      <div className="graph-workspace">
+      <div className="graph-workspace" style={isFullscreen ? { gridTemplateColumns: "1fr" } : undefined}>
         <section className="panel full-graph-panel">
           <div className="full-graph-toolbar">
             <span>
               <i /> INTERACTIVE CLAUSE DAG · {documentData.documentName}
             </span>
             <div>
-              <button onClick={() => setSelectedId(nodes[0]?.id || "CLAUSE 12")} title="Reset focus">
+              <button onClick={resetLayout} title="Reset layout & zoom" aria-label="Reset layout">
                 <RotateCcw size={14} />
               </button>
-              <button onClick={() => alert("Zoom controls active")}><Minus size={14} /></button>
-              <button onClick={() => alert("Zoom controls active")}><Plus size={14} /></button>
-              <button onClick={() => alert("Fullscreen DAG active")}><Maximize2 size={14} /></button>
+              <button onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))} title="Zoom out" aria-label="Zoom out">
+                <Minus size={14} />
+              </button>
+              <button onClick={() => setZoom((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))} title="Zoom in" aria-label="Zoom in">
+                <Plus size={14} />
+              </button>
+              <button
+                onClick={() => setIsFullscreen((f) => !f)}
+                title={isFullscreen ? "Show inspector" : "Expand graph"}
+                aria-label="Toggle expand graph"
+              >
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
             </div>
           </div>
 
-          <div className="full-graph-canvas">
-            <svg
-              className="full-graph-lines"
-              viewBox="0 0 900 610"
-              preserveAspectRatio="none"
-              aria-hidden="true"
+          <div
+            ref={canvasRef}
+            className="full-graph-canvas"
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={handlePointerUp}
+          >
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                transform: `scale(${zoom})`,
+                transformOrigin: "center center",
+                transition: dragRef.current ? "none" : "transform 180ms ease-out",
+              }}
             >
-              <path d="M185 126 C290 126, 280 255, 390 255" />
-              <path d="M185 400 C280 400, 305 291, 390 291" />
-              <path d="M470 274 C575 274, 585 144, 700 144" />
-              <path d="M470 295 C580 295, 590 410, 700 410" />
-              <path d="M430 328 C435 425, 430 454, 425 493" />
-              <path className="dashed" d="M235 426 C390 560, 555 545, 710 432" />
-            </svg>
+              <svg className="full-graph-lines" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <marker id="arrow-active" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                    <path d="M0,0 L0,6 L7,3 z" fill="#E58A2B" />
+                  </marker>
+                  <marker id="arrow-dim" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                    <path d="M0,0 L0,6 L7,3 z" fill="rgba(229,138,43,0.22)" />
+                  </marker>
+                </defs>
+                {edges.map((edge, idx) => {
+                  const src = nodeByNormId.get(normId(edge.source));
+                  const dst = nodeByNormId.get(normId(edge.target));
+                  if (!src || !dst) return null;
 
-            {nodes.map((node) => (
-              <button
-                key={node.id}
-                className={`full-node ${node.tone} ${
-                  selectedId === node.id ? "node-active" : ""
-                }`}
-                style={{ left: node.x, top: node.y }}
-                onClick={() => setSelectedId(node.id)}
-              >
-                <span>{node.id}</span>
-                <strong>{node.title}</strong>
-                <small>
-                  {node.tone === "coral"
-                    ? "High impact"
-                    : node.tone === "amber"
-                    ? "Review"
-                    : "Referenced"}
-                </small>
-              </button>
-            ))}
+                  const dx = dst.px - src.px;
+                  const cx1 = src.px + dx * 0.45;
+                  const cx2 = dst.px - dx * 0.45;
+                  const isHighlighted =
+                    !selectedNode ||
+                    normId(edge.source) === normId(selectedNode.id) ||
+                    normId(edge.target) === normId(selectedNode.id);
+
+                  return (
+                    <path
+                      key={`${edge.source}-${edge.target}-${idx}`}
+                      d={`M${src.px} ${src.py} C${cx1} ${src.py}, ${cx2} ${dst.py}, ${dst.px} ${dst.py}`}
+                      className={edge.type === "dashed" ? "dashed" : ""}
+                      style={{
+                        stroke: isHighlighted ? "rgba(229, 138, 43, 0.85)" : "rgba(229, 138, 43, 0.16)",
+                        strokeWidth: isHighlighted ? 2.2 : 1.2,
+                        transition: "stroke 160ms ease",
+                      }}
+                      markerEnd={isHighlighted ? "url(#arrow-active)" : "url(#arrow-dim)"}
+                    />
+                  );
+                })}
+              </svg>
+
+              {nodes.map((node) => {
+                const isSelected = selectedNode && normId(selectedNode.id) === normId(node.id);
+                const isRelated = connectedNormIds.has(normId(node.id));
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    className={`full-node ${node.tone} ${isSelected ? "node-active" : ""}`}
+                    style={{
+                      left: `${(node.px / 1000) * 100}%`,
+                      top: `${(node.py / 600) * 100}%`,
+                      transform: "translate(-50%, -50%)",
+                      cursor: "grab",
+                      opacity: isRelated ? 1 : 0.42,
+                      touchAction: "none",
+                    }}
+                    onPointerDown={(e) => handlePointerDown(e, node)}
+                  >
+                    <span>{node.label}</span>
+                    <strong>{node.title}</strong>
+                    <small>
+                      {node.tone === "coral"
+                        ? "High impact"
+                        : node.tone === "amber"
+                        ? "Review"
+                        : "Referenced"}
+                    </small>
+                  </button>
+                );
+              })}
+            </div>
 
             <div className="full-graph-legend">
               <span>
@@ -201,76 +350,85 @@ export default function ClauseGraph() {
           </div>
         </section>
 
-        <aside className="panel graph-inspector">
-          <div className="section-kicker">SELECTED NODE</div>
-          <div className={`inspector-icon ${selectedNode.tone}`}>
-            <GitBranch size={19} />
-          </div>
-          <span className="detail-id">{selectedNode.id}</span>
-          <h2>{selectedNode.title}</h2>
-          <p>
-            Relationship hub for contractual obligations and cross-clause dependency paths.
-          </p>
+        {!isFullscreen && selectedNode && (
+          <aside className="panel graph-inspector">
+            <div className="section-kicker">SELECTED NODE</div>
+            <div className={`inspector-icon ${selectedNode.tone}`}>
+              <GitBranch size={19} />
+            </div>
+            <span className="detail-id">{selectedNode.label}</span>
+            <h2>{selectedNode.title}</h2>
+            <p>Relationship hub for contractual obligations and cross-clause dependency paths.</p>
 
-          <div className="inspector-stat">
-            <span>CONNECTED TO</span>
-            <strong>
-              {outboundEdges.length + inboundEdges.length || "02"} relationships
-            </strong>
-          </div>
+            <div className="inspector-stat">
+              <span>CONNECTED TO</span>
+              <strong>{outboundEdges.length + inboundEdges.length} relationships</strong>
+            </div>
 
-          <div className="inspector-stat">
-            <span>IMPACT LEVEL</span>
-            <strong
-              className={
-                selectedNode.tone === "coral"
-                  ? "coral-text"
+            <div className="inspector-stat">
+              <span>IMPACT LEVEL</span>
+              <strong
+                className={
+                  selectedNode.tone === "coral"
+                    ? "coral-text"
+                    : selectedNode.tone === "amber"
+                    ? "amber-text"
+                    : "lime-text"
+                }
+              >
+                {selectedNode.tone === "coral"
+                  ? "High Exposure"
                   : selectedNode.tone === "amber"
-                  ? "amber-text"
-                  : "lime-text"
-              }
+                  ? "Moderate"
+                  : "Routine"}
+              </strong>
+            </div>
+
+            <div className="inspector-connections">
+              <span className="detail-section-label">OUTBOUND PATHS</span>
+              {outboundEdges.length > 0 ? (
+                outboundEdges.map((e, idx) => (
+                  <button
+                    key={`out-${idx}`}
+                    onClick={() => setSelectedId(e.target)}
+                    title={`Trigger relation: ${e.relation}`}
+                  >
+                    <span className="tiny-node coral" />
+                    {e.target.replaceAll("_", " ")} · {e.relation}
+                    <ChevronRight size={14} />
+                  </button>
+                ))
+              ) : (
+                <p style={{ fontSize: "13px", color: "#8c9487", padding: "10px 0" }}>No outbound triggers.</p>
+              )}
+
+              {inboundEdges.length > 0 && (
+                <>
+                  <span className="detail-section-label" style={{ marginTop: "14px" }}>
+                    INBOUND TRIGGERS
+                  </span>
+                  {inboundEdges.map((e, idx) => (
+                    <button key={`in-${idx}`} onClick={() => setSelectedId(e.source)}>
+                      <span className="tiny-node amber" />
+                      {e.source.replaceAll("_", " ")} · {e.relation}
+                      <ChevronRight size={14} />
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <button
+              className="detail-action"
+              onClick={() => {
+                window.history.pushState({}, "", "/clause-intelligence");
+                window.dispatchEvent(new PopStateEvent("popstate"));
+              }}
             >
-              {selectedNode.tone === "coral"
-                ? "High Exposure"
-                : selectedNode.tone === "amber"
-                ? "Moderate"
-                : "Routine"}
-            </strong>
-          </div>
-
-          <div className="inspector-connections">
-            <span className="detail-section-label">OUTBOUND / CONNECTED PATHS</span>
-            {outboundEdges.length > 0 ? (
-              outboundEdges.map((e, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => setSelectedId(e.target)}
-                  title={`Trigger relation: ${e.relation}`}
-                >
-                  <span className="tiny-node coral" />
-                  {e.target} · {e.relation}
-                  <ChevronRight size={14} />
-                </button>
-              ))
-            ) : (
-              <button onClick={() => setSelectedId(nodes[1]?.id || "CLAUSE 07")}>
-                <span className="tiny-node amber" />
-                {nodes[1]?.id || "Clause 07"} · CONDITIONS
-                <ChevronRight size={14} />
-              </button>
-            )}
-          </div>
-
-          <button
-            className="detail-action"
-            onClick={() => {
-              window.history.pushState({}, "", "/clause-intelligence");
-              window.dispatchEvent(new PopStateEvent("popstate"));
-            }}
-          >
-            Open in Clause Intelligence <ArrowUpRight size={14} />
-          </button>
-        </aside>
+              Open in Clause Intelligence <ArrowUpRight size={14} />
+            </button>
+          </aside>
+        )}
       </div>
     </div>
   );

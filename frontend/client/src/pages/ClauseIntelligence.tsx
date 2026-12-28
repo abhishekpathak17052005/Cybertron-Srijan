@@ -4,14 +4,16 @@ import {
   ChevronDown,
   ChevronRight,
   FileText,
+  Loader2,
   Search,
   SlidersHorizontal,
   Sparkles,
+  X,
 } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
 
 export default function ClauseIntelligence() {
-  const { documentData } = useDocument();
+  const { documentData, askCopilot } = useDocument();
   const clauses = documentData.clauses || [];
 
   const [query, setQuery] = useState("");
@@ -19,6 +21,32 @@ export default function ClauseIntelligence() {
   const [selectedId, setSelectedId] = useState<string>(() => {
     return clauses[0]?.id || "CLAUSE 12";
   });
+  const [aiNote, setAiNote] = useState<{ title: string; body: string } | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+
+  const runClauseAction = async (mode: "explain" | "rewrite") => {
+    if (!selectedClause || aiLoading) return;
+    setAiLoading(true);
+    setAiNote(null);
+    const prompt =
+      mode === "explain"
+        ? `Explain ${selectedClause.id} ("${selectedClause.title}") in simple plain English and highlight any hidden risk or action required.`
+        : `Suggest a fairer, balanced replacement wording for ${selectedClause.id} ("${selectedClause.title}"): "${selectedClause.text}". Include a brief 1-sentence reason to share with the counterparty.`;
+    try {
+      const res = await askCopilot(prompt);
+      setAiNote({
+        title: mode === "explain" ? "AI Plain-Language Explanation" : "Proposed Fair Rewrite",
+        body: res.answer || "No response generated.",
+      });
+    } catch {
+      setAiNote({
+        title: mode === "explain" ? "Plain-Language Read" : "Negotiation Tip",
+        body: selectedClause.plainLanguage || selectedClause.text,
+      });
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const selectedClause = useMemo(() => {
     return (
@@ -158,7 +186,10 @@ export default function ClauseIntelligence() {
                 className={`browser-row ${
                   selectedClause.id === clause.id || selectedClause.clauseId === clause.id ? "selected" : ""
                 }`}
-                onClick={() => setSelectedId(clause.id)}
+                onClick={() => {
+                  setSelectedId(clause.id);
+                  setAiNote(null);
+                }}
               >
                 <div className={`browser-risk-bar ${clause.risk.toLowerCase()}`} />
                 <div className="browser-clause-copy">
@@ -191,8 +222,8 @@ export default function ClauseIntelligence() {
             <span className={`risk-label-badge ${selectedClause.risk.toLowerCase()}`}>
               {selectedClause.risk} RISK
             </span>
-            <button onClick={() => alert(`Operational plain-read for ${selectedClause.id}:\n\n${selectedClause.plainLanguage || selectedClause.text}`)}>
-              <Sparkles size={14} /> Explain
+            <button onClick={() => runClauseAction("explain")} disabled={aiLoading}>
+              {aiLoading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Explain
             </button>
           </div>
 
@@ -214,6 +245,51 @@ export default function ClauseIntelligence() {
               <i style={{ width: `${selectedClause.score}%` }} />
             </div>
           </div>
+
+          {(aiLoading || aiNote) && (
+            <div
+              style={{
+                marginTop: "16px",
+                padding: "14px 16px",
+                borderRadius: "8px",
+                border: "1px solid rgba(229,138,43,0.32)",
+                background: "rgba(229,138,43,0.06)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+                <span style={{ font: '500 11px "DM Mono", monospace', color: "var(--lime)", textTransform: "uppercase", letterSpacing: ".08em" }}>
+                  {aiLoading ? "Analyzing clause..." : aiNote?.title}
+                </span>
+                {!aiLoading && (
+                  <button
+                    onClick={() => setAiNote(null)}
+                    aria-label="Close explanation"
+                    style={{ background: "transparent", color: "#9ba296", display: "grid", placeItems: "center" }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              {aiLoading ? (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", color: "#b5bdb0" }}>
+                  <Loader2 size={14} className="animate-spin" /> Generating grounded analysis…
+                </div>
+              ) : (
+                <p style={{ fontSize: "13.5px", lineHeight: 1.6, color: "#e4e8de", whiteSpace: "pre-wrap" }}>{aiNote?.body}</p>
+              )}
+            </div>
+          )}
+
+          {(selectedClause.risk === "HIGH" || selectedClause.risk === "CRITICAL") && (
+            <button
+              className="ghost-button"
+              style={{ width: "100%", marginTop: "12px", fontSize: "13px" }}
+              onClick={() => runClauseAction("rewrite")}
+              disabled={aiLoading}
+            >
+              <Sparkles size={14} /> Suggest fairer rewrite
+            </button>
+          )}
 
           <div className="detail-section">
             <span className="detail-section-label">PLAIN-LANGUAGE READ</span>

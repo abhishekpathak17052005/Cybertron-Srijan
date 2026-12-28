@@ -132,6 +132,48 @@ export default function Home({ onUpload }: HomeProps) {
   const [spokenBoundary, setSpokenBoundary] = useState<{ start: number; length: number } | null>(null);
   const [ledgerTab, setLedgerTab] = useState<"mandatory" | "contingent">("mandatory");
   const [showForensicModal, setShowForensicModal] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [noticeDays, setNoticeDays] = useState(30);
+  const [exitMode, setExitMode] = useState<"early" | "term" | "mutual">("early");
+
+  const numericPenalty = useMemo(() => {
+    const list = documentData.financialLedger?.contingentLiabilities || [];
+    let sum = 0;
+    list.forEach((item) => {
+      const match = item.amount.replace(/[^0-9]/g, "");
+      if (match) sum += parseInt(match, 10);
+    });
+    return sum;
+  }, [documentData]);
+
+  const simulatorEstimate = useMemo(() => {
+    const requiredNotice = 60;
+    if (exitMode === "mutual") {
+      return { cost: 0, label: "Penalty waived", detail: "Mutual written consent avoids early-exit liquidated damages." };
+    }
+    if (exitMode === "term") {
+      return {
+        cost: noticeDays >= 30 ? 0 : Math.round(numericPenalty * 0.5),
+        label: noticeDays >= 30 ? "Clean end-of-term exit" : "Short notice risk",
+        detail:
+          noticeDays >= 30
+            ? "Adequate renewal/exit notice keeps your deposit protected."
+            : "Giving under 30 days notice before expiry may hold up settlement.",
+      };
+    }
+    if (noticeDays >= requiredNotice) {
+      return {
+        cost: 0,
+        label: "Notice requirement met",
+        detail: `Providing ${noticeDays} days written notice satisfies the typical 60-day window.`,
+      };
+    }
+    return {
+      cost: numericPenalty,
+      label: "Early-exit penalty triggered",
+      detail: `${requiredNotice - noticeDays} days short of the 60-day notice window exposes you to contingent penalties.`,
+    };
+  }, [exitMode, noticeDays, numericPenalty]);
 
   // Calculate totals from financial ledger
   const statedTotal = useMemo(() => {
@@ -264,10 +306,12 @@ export default function Home({ onUpload }: HomeProps) {
             className="ghost-button"
             onClick={() => {
               navigator.clipboard?.writeText(window.location.href);
-              alert("Session URL copied! Ephemeral 24h report link ready to share.");
+              setCopiedLink(true);
+              setTimeout(() => setCopiedLink(false), 2200);
             }}
           >
-            <ArrowUpRight size={15} /> Share report
+            {copiedLink ? <Check size={15} /> : <ArrowUpRight size={15} />}
+            {copiedLink ? "Link copied" : "Share report"}
           </button>
           <button className="lime-button" onClick={onUpload}>
             <Plus size={17} /> Analyze document
@@ -690,6 +734,85 @@ export default function Home({ onUpload }: HomeProps) {
           })}
         </div>
       </section>
+
+      {numericPenalty > 0 && (
+        <section className="panel animate-in delay-5" style={{ marginBottom: "16px" }}>
+          <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap" }}>
+            <div>
+              <span className="section-kicker">06B · What-if exit simulator</span>
+              <h2>Test your exit cost before acting</h2>
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              {[
+                { key: "early", label: "Early exit" },
+                { key: "term", label: "End of term" },
+                { key: "mutual", label: "Mutual waiver" },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  className={exitMode === opt.key ? "lime-button" : "ghost-button"}
+                  style={{ padding: "7px 12px", fontSize: "12.5px" }}
+                  onClick={() => setExitMode(opt.key as "early" | "term" | "mutual")}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 0.8fr)",
+              gap: "24px",
+              alignItems: "center",
+              marginTop: "20px",
+              paddingTop: "18px",
+              borderTop: "1px solid var(--line)",
+            }}
+          >
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px", fontSize: "13.5px" }}>
+                <span style={{ color: "#b7bcb2" }}>Written notice given</span>
+                <strong style={{ color: "var(--lime)", fontFamily: '"DM Mono", monospace' }}>{noticeDays} days</strong>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={90}
+                step={5}
+                value={noticeDays}
+                onChange={(e) => setNoticeDays(Number(e.target.value))}
+                style={{ width: "100%", accentColor: "var(--lime)", cursor: "pointer" }}
+                aria-label="Written notice days"
+              />
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: "6px", color: "#7f867b", fontSize: "11.5px", fontFamily: '"DM Mono", monospace' }}>
+                <span>0d</span>
+                <span>30d</span>
+                <span>60d (standard)</span>
+                <span>90d</span>
+              </div>
+            </div>
+
+            <div
+              style={{
+                padding: "16px 20px",
+                borderRadius: "10px",
+                border: `1px solid ${simulatorEstimate.cost > 0 ? "rgba(224,100,90,.35)" : "rgba(143,191,114,.32)"}`,
+                background: simulatorEstimate.cost > 0 ? "var(--coral-soft)" : "var(--success-soft)",
+              }}
+            >
+              <span style={{ display: "block", font: '500 11px "DM Mono", monospace', textTransform: "uppercase", letterSpacing: ".08em", color: simulatorEstimate.cost > 0 ? "#ff9c92" : "#a9e088" }}>
+                {simulatorEstimate.label}
+              </span>
+              <strong style={{ display: "block", marginTop: "6px", font: '600 32px/1.1 "Space Grotesk", sans-serif', color: simulatorEstimate.cost > 0 ? "#ff9c92" : "#a9e088" }}>
+                ₹{simulatorEstimate.cost.toLocaleString("en-IN")}
+              </strong>
+              <p style={{ marginTop: "6px", fontSize: "13px", lineHeight: 1.5, color: "#dce2d5" }}>{simulatorEstimate.detail}</p>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="copilot-panel animate-in delay-6">
         <div className="copilot-intro">
