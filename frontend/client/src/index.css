@@ -874,9 +874,40 @@ h2 {
   max-height: 0;
   overflow: hidden;
   opacity: 0;
-  transition: max-height 300ms var(--ease-out), opacity 220ms var(--ease-out), margin 260ms var(--ease-out);
+  transition: max-height 340ms var(--ease-out), opacity 220ms var(--ease-out), margin 260ms var(--ease-out);
 }
-.copilot-answer.answer-visible { max-height: 400px; margin: 18px 0 0 56px; opacity: 1; }
+.copilot-answer.answer-visible { max-height: 540px; overflow-y: auto; margin: 18px 0 0 56px; padding-right: 8px; opacity: 1; }
+.copilot-answer.answer-visible::-webkit-scrollbar { width: 5px; }
+.copilot-answer.answer-visible::-webkit-scrollbar-track { background: rgba(0,0,0,0.2); border-radius: 4px; }
+.copilot-answer.answer-visible::-webkit-scrollbar-thumb { background: rgba(229,138,43,0.35); border-radius: 4px; }
+
+.copilot-formatted-container { max-width: 780px; margin: 12px 0 16px; display: flex; flex-direction: column; gap: 12px; }
+.copilot-lead-answer { font-size: 14.5px; line-height: 1.6; color: #f4f1ea; font-weight: 500; padding: 12px 16px; border-left: 3px solid var(--lime); background: rgba(229,138,43,0.06); border-radius: 0 7px 7px 0; }
+.copilot-paragraph { font-size: 14px; line-height: 1.65; color: #d5dacd; margin: 2px 0; }
+.copilot-section-heading { font-size: 14.5px; font-weight: 600; color: #f4f1ea; margin: 10px 0 4px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 6px; }
+.copilot-strong-text { color: #f4f1ea; font-weight: 600; }
+
+.copilot-bullet-list { list-style: none; padding: 0; margin: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; }
+.copilot-bullet-item { display: flex; align-items: flex-start; gap: 9px; font-size: 13.5px; line-height: 1.6; color: #cfd5c8; }
+.copilot-bullet-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--lime); margin-top: 8px; flex-shrink: 0; }
+.copilot-bullet-content { flex: 1; min-width: 0; }
+
+.copilot-inline-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; margin: 0 3px; font: 500 11.5px "DM Mono", monospace; color: var(--lime); background: rgba(229,138,43,0.12); border: 1px solid rgba(229,138,43,0.28); border-radius: 4px; vertical-align: baseline; cursor: pointer; transition: all 140ms ease; }
+.copilot-inline-pill:hover { background: rgba(229,138,43,0.22); border-color: rgba(229,138,43,0.5); }
+.copilot-inline-pill .pill-icon { color: var(--lime); opacity: 0.85; }
+
+.copilot-currency-badge { display: inline-block; padding: 1px 5px; font-weight: 600; color: #ffd166; background: rgba(255,209,102,0.12); border-radius: 4px; }
+
+.copilot-recommendation-card { margin-top: 10px; padding: 16px 18px; border: 1px solid rgba(229,138,43,0.3); border-radius: 9px; background: linear-gradient(135deg, rgba(229,138,43,0.08), rgba(20,25,18,0.7)); }
+.rec-card-header { display: flex; align-items: center; gap: 11px; margin-bottom: 12px; }
+.rec-icon-box { width: 32px; height: 32px; border-radius: 8px; background: rgba(229,138,43,0.18); border: 1px solid rgba(229,138,43,0.35); color: var(--lime); display: grid; place-items: center; flex-shrink: 0; }
+.rec-kicker { font: 500 10.5px "DM Mono", monospace; text-transform: uppercase; letter-spacing: 0.08em; color: var(--lime); display: block; }
+.rec-card-header h4 { font-size: 14.5px; font-weight: 600; color: var(--cream); margin: 2px 0 0; }
+.rec-card-body { display: flex; flex-direction: column; gap: 9px; }
+.rec-step-item { display: flex; align-items: flex-start; gap: 10px; font-size: 13.5px; line-height: 1.55; color: #dce2d5; }
+.rec-step-num { width: 20px; height: 20px; border-radius: 50%; background: rgba(229,138,43,0.2); border: 1px solid rgba(229,138,43,0.4); color: var(--lime); font: 600 11px "DM Mono", monospace; display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; }
+.rec-step-text { flex: 1; }
+
 .answer-meta { display: flex; align-items: center; gap: 10px; color: #8e9689; font: 400 12px "DM Mono", monospace; }
 .answer-badge { padding: 4px 8px; color: var(--lime); border-radius: 4px; background: var(--lime-soft); }
 .copilot-answer p { max-width: 780px; margin: 12px 0; color: #dfe3d9; font-size: 14.5px; line-height: 1.65; }
@@ -887,6 +918,9 @@ h2 {
   gap: 8px;
   color: #9aa395;
   font: 500 11.5px "DM Mono", monospace;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255,255,255,0.06);
 }
 .citation-row button {
   display: inline-flex;
