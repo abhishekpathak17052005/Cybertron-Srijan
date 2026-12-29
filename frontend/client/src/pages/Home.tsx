@@ -758,19 +758,19 @@ export default function Home({ onUpload }: HomeProps) {
               </svg>
               {(documentData.dag?.nodes || []).slice(0, 4).map((node, i) => {
                 const defaultCoords = [
-                  { x: "7%", y: "23%" },
-                  { x: "40%", y: "35%" },
-                  { x: "73%", y: "6%" },
-                  { x: "73%", y: "55%" },
+                  { x: "5%", y: "18%" },
+                  { x: "36%", y: "36%" },
+                  { x: "66%", y: "12%" },
+                  { x: "66%", y: "56%" },
                 ];
-                const coord = defaultCoords[i] || { x: `${20 + i * 20}%`, y: `${30 + (i % 2) * 20}%` };
+                const coord = defaultCoords[i] || { x: `${10 + (i % 2) * 45}%`, y: `${20 + Math.floor(i / 2) * 35}%` };
                 return (
                   <ClauseNode
                     key={node.id}
                     label={node.label || node.id}
                     title={node.title}
-                    x={node.x || coord.x}
-                    y={node.y || coord.y}
+                    x={coord.x}
+                    y={coord.y}
                     tone={node.tone || "neutral"}
                     active={node.id.includes("12") || i === 1}
                   />

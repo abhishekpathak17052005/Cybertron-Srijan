@@ -49,10 +49,11 @@ export default function ClauseGraph() {
     return rawNodes.map((n, i) => {
       const col = i % cols;
       const row = Math.floor(i / cols);
-      const defaultX = cols === 1 ? 500 : 140 + (col / (cols - 1)) * 680;
-      const defaultY = rows === 1 ? 280 : 120 + (row / (rows - 1)) * 340;
-      const px = n.x ? (parsePercent(n.x, 50) / 100) * 1000 : defaultX;
-      const py = n.y ? (parsePercent(n.y, 50) / 100) * 600 : defaultY;
+      // Evenly distributed inside safe inner bounds so centered 148px cards never clip
+      const defaultX = cols === 1 ? 500 : 190 + (col / (cols - 1)) * 620;
+      const defaultY = rows === 1 ? 290 : 155 + (row / (rows - 1)) * 270;
+      const px = defaultX;
+      const py = defaultY;
       const tone =
         n.tone || (n.risk === "HIGH" || n.risk === "CRITICAL" ? "coral" : n.risk === "MEDIUM" ? "amber" : "neutral");
 
@@ -62,8 +63,8 @@ export default function ClauseGraph() {
         title: n.title || n.id,
         risk: n.risk,
         tone,
-        px: Math.max(90, Math.min(910, px)),
-        py: Math.max(70, Math.min(520, py)),
+        px: Math.max(155, Math.min(845, px)),
+        py: Math.max(85, Math.min(505, py)),
       };
     });
   }, [rawNodes]);
@@ -137,8 +138,8 @@ export default function ClauseGraph() {
     setPositions((prev) => ({
       ...prev,
       [drag.id]: {
-        px: Math.max(80, Math.min(920, drag.origX + dx)),
-        py: Math.max(60, Math.min(540, drag.origY + dy)),
+        px: Math.max(155, Math.min(845, drag.origX + dx)),
+        py: Math.max(85, Math.min(505, drag.origY + dy)),
       },
     }));
   };
@@ -294,7 +295,8 @@ export default function ClauseGraph() {
 
               {nodes.map((node) => {
                 const isSelected = selectedNode && normId(selectedNode.id) === normId(node.id);
-                const isRelated = connectedNormIds.has(normId(node.id));
+                const hasAnyConnections = connectedNormIds.size > 1;
+                const isRelated = !hasAnyConnections || connectedNormIds.has(normId(node.id));
                 return (
                   <button
                     key={node.id}
@@ -305,7 +307,7 @@ export default function ClauseGraph() {
                       top: `${(node.py / 600) * 100}%`,
                       transform: "translate(-50%, -50%)",
                       cursor: "grab",
-                      opacity: isRelated ? 1 : 0.42,
+                      opacity: isRelated ? 1 : 0.45,
                       touchAction: "none",
                     }}
                     onPointerDown={(e) => handlePointerDown(e, node)}
