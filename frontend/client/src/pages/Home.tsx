@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CircleAlert,
   Clock3,
+  Download,
   FileCheck2,
   FileText,
   Fingerprint,
@@ -24,6 +25,7 @@ import {
   Square,
   TrendingDown,
   TrendingUp,
+  Trash2,
   Volume2,
   WalletCards,
   X,
@@ -117,7 +119,8 @@ function ClauseNode({
 }
 
 export default function Home({ onUpload }: HomeProps) {
-  const { documentData, tasks, toggleTaskStatus, askCopilot } = useDocument();
+  const { documentData, tasks, toggleTaskStatus, askCopilot, purgeCurrentSession } = useDocument();
+  const [purgeConfirm, setPurgeConfirm] = useState<string | null>(null);
 
   const [activeClause, setActiveClause] = useState("CLAUSE 12");
   const [chatQuestion, setChatQuestion] = useState("");
@@ -290,7 +293,14 @@ export default function Home({ onUpload }: HomeProps) {
             <span className="eyebrow-line" /> CONTRACT OVERVIEW
           </div>
           <h1>
-            Good morning, Om<span className="lime-dot">.</span>
+            Good morning{(() => {
+              try {
+                const name = JSON.parse(localStorage.getItem("legallens_user") || "{}").name;
+                return name && name !== "User" ? `, ${name.split(" ")[0]}` : "";
+              } catch {
+                return "";
+              }
+            })()}<span className="lime-dot">.</span>
           </h1>
           <p className="hero-subtitle">
             {documentData.summary?.executiveSummary || (
@@ -402,19 +412,140 @@ export default function Home({ onUpload }: HomeProps) {
         </section>
       )}
 
+      {/* Cybersecurity & Privacy Shield Card */}
+      {documentData.securityReport && (
+        <section
+          className="panel animate-in delay-1"
+          style={{
+            marginBottom: "16px",
+            borderColor: "rgba(143, 191, 114, 0.28)",
+            background: "linear-gradient(135deg, rgba(143, 191, 114, 0.05), var(--panel) 60%)",
+          }}
+        >
+          <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
+            <div>
+              <span className="section-kicker">Zero-trust AI security shield</span>
+              <h2>Cryptographic integrity & privacy report</h2>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <button
+                className="ghost-button"
+                style={{ padding: "8px 13px", fontSize: "12.5px" }}
+                onClick={() => {
+                  const blob = new Blob([JSON.stringify(documentData.securityReport?.integrityReceipt, null, 2)], {
+                    type: "application/json",
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `LegalLens_Integrity_Receipt_${documentData.sessionId}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download size={14} /> Signed receipt
+              </button>
+              <button
+                className="delete-button"
+                style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 13px", fontSize: "12.5px" }}
+                onClick={async () => {
+                  const receipt = await purgeCurrentSession();
+                  setPurgeConfirm(receipt?.signature?.slice(0, 12) || "purged");
+                  setTimeout(() => setPurgeConfirm(null), 5000);
+                }}
+              >
+                <Trash2 size={14} /> Purge session
+              </button>
+            </div>
+          </div>
+
+          <div className="authenticity-badges-grid" style={{ marginTop: "16px" }}>
+            <div className="badge-card pass">
+              <div className="badge-card-top">
+                <span className="badge-label">SHA-256 Fingerprint</span>
+                <span className="badge-status-chip pass">{documentData.securityReport.detectedType}</span>
+              </div>
+              <div className="badge-details" style={{ fontFamily: '"DM Mono", monospace', wordBreak: "break-all" }}>
+                {documentData.securityReport.sha256 ? `${documentData.securityReport.sha256.slice(0, 22)}…` : "N/A"}
+              </div>
+            </div>
+
+            <div className={`badge-card ${documentData.securityReport.promptInjection.status === "CLEAN" ? "pass" : documentData.securityReport.promptInjection.status === "SANITIZED" ? "warn" : "fail"}`}>
+              <div className="badge-card-top">
+                <span className="badge-label">Prompt-Injection Guard</span>
+                <span className={`badge-status-chip ${documentData.securityReport.promptInjection.status === "CLEAN" ? "pass" : documentData.securityReport.promptInjection.status === "SANITIZED" ? "warn" : "fail"}`}>
+                  {documentData.securityReport.promptInjection.status}
+                </span>
+              </div>
+              <div className="badge-details">
+                {documentData.securityReport.promptInjection.findings.length > 0
+                  ? documentData.securityReport.promptInjection.findings[0]
+                  : "No hidden Unicode or override directives detected."}
+              </div>
+            </div>
+
+            <div className={`badge-card ${documentData.securityReport.piiShield.totalFound > 0 ? "warn" : "pass"}`}>
+              <div className="badge-card-top">
+                <span className="badge-label">PII Redaction Shield</span>
+                <span className={`badge-status-chip ${documentData.securityReport.piiShield.redactionApplied ? "pass" : "warn"}`}>
+                  {documentData.securityReport.piiShield.redactionApplied ? "MASKED" : `${documentData.securityReport.piiShield.totalFound} FOUND`}
+                </span>
+              </div>
+              <div className="badge-details">
+                {documentData.securityReport.piiShield.totalFound > 0
+                  ? `${documentData.securityReport.piiShield.totalFound} sensitive item(s) detected before LLM scan.`
+                  : "No Aadhaar, PAN, phone, email, or IFSC patterns found."}
+              </div>
+            </div>
+
+            <div className="badge-card pass">
+              <div className="badge-card-top">
+                <span className="badge-label">Signed Audit Seal</span>
+                <span className="badge-status-chip pass">HMAC-SHA256</span>
+              </div>
+              <div className="badge-details" style={{ fontFamily: '"DM Mono", monospace' }}>
+                {documentData.securityReport.integrityReceipt?.signature
+                  ? `${documentData.securityReport.integrityReceipt.signature.slice(0, 18)}…`
+                  : "Signed"}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {purgeConfirm && (
+        <div
+          className="panel"
+          style={{
+            marginBottom: "16px",
+            padding: "14px 18px",
+            borderColor: "rgba(143,191,114,0.35)",
+            background: "var(--success-soft)",
+            color: "#b8ea9a",
+            fontSize: "13.5px",
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+          }}
+        >
+          <CheckCircle2 size={16} />
+          <span>Session permanently purged from RAM & cache. Receipt sig: <code>{purgeConfirm}…</code></span>
+        </div>
+      )}
+
       <section className="metrics-grid animate-in delay-2">
         <AnimatedMetric
           label="Overall exposure"
-          value={documentData.riskScorecard?.overallScore?.toString() || "68"}
-          detail="Exposure index based on strict penalties"
+          value={(documentData.riskScorecard?.overallScore ?? 0).toString()}
+          detail={documentData.riskScorecard?.verdict || "No document analyzed"}
           tone="coral"
           trend="up"
           delay={120}
         />
         <AnimatedMetric
           label="Fairness index"
-          value={documentData.summary?.fairnessScore?.toString() || "72"}
-          detail={documentData.summary?.bias || "Landlord-biased · moderate"}
+          value={(documentData.summary?.fairnessScore ?? 0).toString()}
+          detail={documentData.summary?.bias || "Upload a document to analyze"}
           tone="lime"
           trend="down"
           delay={180}
@@ -430,11 +561,11 @@ export default function Home({ onUpload }: HomeProps) {
           <div className="metric-topline">
             <span>Next obligation</span>
             <span className="deadline-chip">
-              {nextTask ? (nextTask.status === "COMPLETED" ? "DONE" : "SCHEDULED") : "RADAR ACTIVE"}
+              {nextTask ? (nextTask.status === "COMPLETED" ? "DONE" : "SCHEDULED") : "NONE"}
             </span>
           </div>
           <div className="deadline-date">
-            {nextTask?.date ? nextTask.date.slice(0, 6) : "30 JAN"}
+            {nextTask?.date ? nextTask.date.slice(0, 6) : "—"}
           </div>
           <div className="metric-detail">
             <Clock3 size={14} />
@@ -460,43 +591,43 @@ export default function Home({ onUpload }: HomeProps) {
                   d="M15 60 A45 45 0 0 1 105 60"
                   style={{
                     strokeDashoffset: `${
-                      141 - 141 * ((documentData.riskScorecard?.overallScore || 68) / 100)
+                      141 - 141 * ((documentData.riskScorecard?.overallScore ?? 0) / 100)
                     }`,
                   }}
                 />
               </svg>
-              <strong>{documentData.riskScorecard?.overallScore || 68}</strong>
+              <strong>{documentData.riskScorecard?.overallScore ?? 0}</strong>
               <span>/ 100</span>
             </div>
             <div className="risk-verdict">
               <span className="risk-pill">
-                {documentData.riskScorecard?.verdict || "Elevated exposure"}
+                {documentData.riskScorecard?.verdict || "Pending upload"}
               </span>
               <p>
                 {documentData.riskScorecard?.headline ||
-                  "Three clauses need your attention before the next renewal window."}
+                  "Upload a document to view key findings and risk factors."}
               </p>
             </div>
           </div>
           <div className="risk-bars">
             <RiskBar
               label="Termination"
-              value={documentData.riskScorecard?.breakdown?.termination || 82}
+              value={documentData.riskScorecard?.breakdown?.termination ?? 0}
               tone="coral-fill"
             />
             <RiskBar
               label="Financial"
-              value={documentData.riskScorecard?.breakdown?.financial || 74}
+              value={documentData.riskScorecard?.breakdown?.financial ?? 0}
               tone="coral-fill"
             />
             <RiskBar
               label="Liability"
-              value={documentData.riskScorecard?.breakdown?.liability || 48}
+              value={documentData.riskScorecard?.breakdown?.liability ?? 0}
               tone="amber-fill"
             />
             <RiskBar
               label="Deposit"
-              value={documentData.riskScorecard?.breakdown?.deposit || 31}
+              value={documentData.riskScorecard?.breakdown?.deposit ?? 0}
               tone="lime-fill"
             />
           </div>
@@ -739,8 +870,11 @@ export default function Home({ onUpload }: HomeProps) {
         <section className="panel animate-in delay-5" style={{ marginBottom: "16px" }}>
           <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap" }}>
             <div>
-              <span className="section-kicker">06B · What-if exit simulator</span>
+              <span className="section-kicker">06B · What-if exit simulator (illustrative estimate)</span>
               <h2>Test your exit cost before acting</h2>
+              <p style={{ fontSize: "12.5px", color: "#9ba296", marginTop: "4px" }}>
+                Uses standard 60-day notice assumption for estimation — always verify exact terms in your document.
+              </p>
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               {[
@@ -968,6 +1102,25 @@ export default function Home({ onUpload }: HomeProps) {
                 <div className="layer-explanation">
                   {documentData.authenticityAudit.auditReport?.forensics?.details || "Uniform compression profile across canvas."}
                 </div>
+                {documentData.authenticityAudit.auditReport?.forensics?.elaHeatmapDataUrl && (
+                  <div style={{ marginTop: "14px" }}>
+                    <span style={{ display: "block", font: '500 11px "DM Mono", monospace', color: "#8c9487", textTransform: "uppercase", letterSpacing: ".08em", marginBottom: "8px" }}>
+                      Visual ELA Tamper Heatmap (In-Memory)
+                    </span>
+                    <img
+                      src={documentData.authenticityAudit.auditReport.forensics.elaHeatmapDataUrl}
+                      alt="Error Level Analysis tamper heatmap"
+                      style={{
+                        width: "100%",
+                        maxHeight: "280px",
+                        objectFit: "contain",
+                        borderRadius: "8px",
+                        border: "1px solid var(--line-strong)",
+                        background: "#0a0b0a",
+                      }}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Layer 2: Statutory & Registry QR */}
@@ -1014,15 +1167,15 @@ export default function Home({ onUpload }: HomeProps) {
                 <div className="layer-stats-grid">
                   <div className="layer-stat-cell">
                     <span>Stamp Date</span>
-                    <strong>{documentData.authenticityAudit.auditReport?.semantics?.stampDate || "12-Feb-2026"}</strong>
+                    <strong>{documentData.authenticityAudit.auditReport?.semantics?.stampDate || "Not found"}</strong>
                   </div>
                   <div className="layer-stat-cell">
                     <span>Execution Date</span>
-                    <strong>{documentData.authenticityAudit.auditReport?.semantics?.executionDate || "15-Feb-2026"}</strong>
+                    <strong>{documentData.authenticityAudit.auditReport?.semantics?.executionDate || "Not found"}</strong>
                   </div>
                   <div className="layer-stat-cell">
                     <span>Commencement Date</span>
-                    <strong>{documentData.authenticityAudit.auditReport?.semantics?.commencementDate || "01-Mar-2026"}</strong>
+                    <strong>{documentData.authenticityAudit.auditReport?.semantics?.commencementDate || "Not found"}</strong>
                   </div>
                 </div>
                 <div className="layer-explanation">

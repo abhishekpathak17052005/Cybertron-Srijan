@@ -15,11 +15,19 @@ function getGenAI() {
 const CANDIDATE_MODELS = [
   process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
   "gemini-3.1-flash-lite",
+  "gemini-flash-latest",
   "gemini-3.5-flash-lite",
-  "gemini-3.5-flash",
-  "gemini-3.7-flash",
-  "gemini-3.6-flash",
 ];
+
+function withTimeout(promise, ms, label = "Request") {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 function getModelName() {
   return process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
@@ -55,14 +63,18 @@ export async function generateWithModelCascade(client, promptPayload, generation
 
     try {
       const model = client.getGenerativeModel({ model: modelName, generationConfig });
-      const result = await model.generateContent(promptPayload);
+      const result = await withTimeout(
+        model.generateContent(promptPayload),
+        25000,
+        `Gemini (${modelName})`
+      );
       const text = result.response.text();
       if (text) {
         return { text, modelName };
       }
     } catch (err) {
       lastError = err;
-      console.warn(`⚠️ [Gemini Cascade] Model ${modelName} notice: ${err.message?.slice(0, 80)}, switching to fallback...`);
+      console.warn(`⚠️ [Gemini Cascade] Model ${modelName} notice: ${err.message?.slice(0, 100)}, switching to fallback...`);
     }
   }
 

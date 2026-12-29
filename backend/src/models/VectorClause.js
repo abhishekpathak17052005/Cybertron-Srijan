@@ -7,6 +7,11 @@ const vectorClauseSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    ownerId: {
+      type: String,
+      required: true,
+      index: true,
+    },
     documentType: {
       type: String,
       default: "Contract",

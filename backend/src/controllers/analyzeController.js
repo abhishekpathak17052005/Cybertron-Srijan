@@ -7,15 +7,51 @@ import TaskReminder from "../models/TaskReminder.js";
 import { scheduleTaskReminders } from "../config/agenda.js";
 import { isConnected } from "../config/db.js";
 import { runFullAuthenticityAudit } from "./authenticityController.js";
-import { registerMemoryTasks } from "./taskController.js";
+import { registerMemoryTasks, purgeMemoryTasks } from "./taskController.js";
 import documentSessionService from "../services/documentSessionService.js";
+import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
+import {
+  computeSha256,
+  scanPromptInjection,
+  scanAndRedactPII,
+  generateIntegrityReceipt,
+  generatePurgeReceipt,
+} from "../services/securityScannerService.js";
+import VectorClause from "../models/VectorClause.js";
+import AuthenticityAudit from "../models/AuthenticityAudit.js";
 
-// Session cache to support fast tab switching and session sharing
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const MAX_CACHE_ENTRIES = 100;
+
+// Bounded, ephemeral response cache scoped by ownerId + expiresAt
 const sessionCache = new Map();
+
+function pruneSessionCache(now = Date.now()) {
+  for (const [key, entry] of sessionCache.entries()) {
+    if (entry.expiresAt && now >= entry.expiresAt) {
+      sessionCache.delete(key);
+    }
+  }
+  while (sessionCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = sessionCache.keys().next().value;
+    if (oldest) sessionCache.delete(oldest);
+    else break;
+  }
+}
+
+/**
+ * GET /api/documents
+ * List ONLY the authenticated user's active non-expired sessions.
+ */
+export async function listDocumentSessions(req, res) {
+  const sessions = documentSessionService.listUserSessions(req.user.id);
+  return res.status(200).json({ success: true, sessions });
+}
 
 /**
  * POST /api/documents/analyze
- * Ingest document in-memory, extract intelligence, store vectors, schedule tasks, wipe buffer
+ * Authenticated, in-memory document ingestion with owner isolation,
+ * magic-byte check, prompt-injection guard, PII redaction, and 24h TTL.
  */
 export async function analyzeDocument(req, res, next) {
   try {
@@ -26,19 +62,41 @@ export async function analyzeDocument(req, res, next) {
       });
     }
 
-    const { originalname, mimetype, buffer } = req.file;
-    const recipientEmail = req.body.recipientEmail || process.env.SMTP_USER || "user@example.com";
-    const sessionId = `sess_${Date.now()}_${nanoid(8)}`;
+    const ownerId = req.user.id;
+    const { mimetype, buffer } = req.file;
+    const originalname = sanitizeFilename(req.file.originalname);
+    const shouldRedactPii = req.body.redactPii !== "false" && req.body.redactPii !== false;
 
-    console.log(`📥 [Analyze] Ingesting document "${originalname}" (${(buffer.length / 1024).toFixed(1)} KB) in RAM`);
+    // 0. Magic-byte signature validation (blocks spoofed executables / polyglot files)
+    const validation = validateFileMagicBytes(buffer, mimetype, originalname);
+    if (!validation.valid) {
+      req.file.buffer = null;
+      return res.status(400).json({
+        success: false,
+        error: `Security check rejected file: ${validation.reason}`,
+      });
+    }
+
+    const fileSha256 = computeSha256(buffer);
+    const fileSizeBytes = buffer.length;
+    const recipientEmail = req.body.recipientEmail || req.user.email || process.env.SMTP_USER || "user@example.com";
+    const sessionId = `sess_${Date.now()}_${nanoid(8)}`;
+    const expiresAt = Date.now() + SESSION_TTL_MS;
+
+    console.log(`📥 [Analyze] Processing ${validation.detectedType} upload (${(fileSizeBytes / 1024).toFixed(1)} KB) for session ${sessionId}`);
 
     // 1. In-memory content extraction
     const extraction = await extractDocumentContent(buffer, mimetype, originalname);
 
+    // 1b. AI Security Shield: Prompt-Injection scan + Pre-LLM PII Redaction
+    const injectionScan = scanPromptInjection(extraction.text || "");
+    const piiScan = scanAndRedactPII(injectionScan.sanitizedText, { redact: shouldRedactPii });
+    const safeTextForLlm = piiScan.redactedText;
+
     // 2. Intelligence extraction via Gemini + Authenticity Forensic Audit in parallel
     const [report, authenticityAudit] = await Promise.all([
       geminiService.analyzeDocument({
-        text: extraction.text,
+        text: safeTextForLlm,
         isImage: extraction.isImage,
         imageBuffer: extraction.imageBuffer,
         mimeType: extraction.mimeType,
@@ -49,18 +107,18 @@ export async function analyzeDocument(req, res, next) {
         buffer,
         mimetype,
         originalname,
-        text: extraction.text,
+        text: injectionScan.sanitizedText,
         sessionId,
       }),
     ]);
 
     // 3. Batch generate vector embeddings for clauses
     const clausesToEmbed = report.clauses || [];
-    console.log(`🧠 [Analyze] Generating 768-dim embeddings for ${clausesToEmbed.length} clauses...`);
     const embeddings = await geminiService.generateBatchEmbeddings(clausesToEmbed);
 
     const clausesWithEmbeddings = clausesToEmbed.map((c, i) => ({
       ...c,
+      ownerId,
       documentType: report.documentType,
       embedding: embeddings[i],
     }));
@@ -68,38 +126,29 @@ export async function analyzeDocument(req, res, next) {
     // 4. Store clause vectors with 24-hr TTL
     await vectorService.storeClauses(sessionId, clausesWithEmbeddings);
 
-    // 5. Schedule automated email tasks (T-72h, T-24h, T-5h)
+    // 5. Schedule automated email tasks (only for real extracted deadlines; never invent missing ones)
     const savedTasks = [];
-    const rawTasks = report.tasks || [];
+    const rawTasks = Array.isArray(report.tasks) ? report.tasks : [];
 
     for (const t of rawTasks) {
-      const deadlineDate = new Date(t.deadline || Date.now() + 14 * 24 * 60 * 60 * 1000);
-      const tempId = nanoid(16);
+      if (!t?.title || !t?.deadline) continue;
+      const deadlineDate = new Date(t.deadline);
+      if (Number.isNaN(deadlineDate.getTime())) continue;
 
+      const tempId = `task_${Date.now()}_${nanoid(8)}`;
       const doneToken = generateActionToken(tempId, "done");
       const snoozeToken = generateActionToken(tempId, "snooze");
 
       const tTime = deadlineDate.getTime();
       const schedule = [
-        {
-          type: "3_DAYS_BEFORE",
-          runAt: new Date(tTime - 72 * 60 * 60 * 1000),
-          sent: false,
-        },
-        {
-          type: "1_DAY_BEFORE",
-          runAt: new Date(tTime - 24 * 60 * 60 * 1000),
-          sent: false,
-        },
-        {
-          type: "5_HOURS_BEFORE",
-          runAt: new Date(tTime - 5 * 60 * 60 * 1000),
-          sent: false,
-        },
+        { type: "3_DAYS_BEFORE", runAt: new Date(tTime - 72 * 60 * 60 * 1000), sent: false },
+        { type: "1_DAY_BEFORE", runAt: new Date(tTime - 24 * 60 * 60 * 1000), sent: false },
+        { type: "5_HOURS_BEFORE", runAt: new Date(tTime - 5 * 60 * 60 * 1000), sent: false },
       ];
 
       const taskDocData = {
         sessionId,
+        ownerId,
         recipientEmail,
         documentName: report.documentType || originalname,
         task: {
@@ -111,16 +160,13 @@ export async function analyzeDocument(req, res, next) {
         },
         schedule,
         status: "PENDING",
-        actionTokens: {
-          doneToken,
-          snoozeToken,
-        },
+        actionTokens: { doneToken, snoozeToken },
+        expiresAt: new Date(expiresAt),
       };
 
       if (isConnected()) {
         try {
           const taskDoc = new TaskReminder(taskDocData);
-          // Sync real _id to tokens
           taskDoc.actionTokens.doneToken = generateActionToken(taskDoc._id.toString(), "done");
           taskDoc.actionTokens.snoozeToken = generateActionToken(taskDoc._id.toString(), "snooze");
           await taskDoc.save();
@@ -139,40 +185,72 @@ export async function analyzeDocument(req, res, next) {
       }
     }
 
-    // 6. Explicit Memory Dereferencing (Zero-Disk guarantee)
+    // 6. Drop reference to uploaded buffer (note: JS GC does not guarantee secure zeroing of heap pages)
     req.file.buffer = null;
+
+    const integrityReceipt = generateIntegrityReceipt({
+      sessionId,
+      fileName: originalname,
+      sha256: fileSha256,
+      fileSizeBytes,
+      detectedType: validation.detectedType,
+      authenticityScore: authenticityAudit?.score ?? 0,
+      promptInjectionStatus: injectionScan.status,
+      piiRedactedCount: piiScan.redactionApplied ? piiScan.totalFound : 0,
+    });
+
+    const securityReport = {
+      sha256: fileSha256,
+      detectedType: validation.detectedType,
+      fileSizeBytes,
+      promptInjection: {
+        status: injectionScan.status,
+        riskScore: injectionScan.riskScore,
+        findings: injectionScan.findings,
+        invisibleCharCount: injectionScan.invisibleCharCount,
+      },
+      piiShield: {
+        redactionApplied: piiScan.redactionApplied,
+        totalFound: piiScan.totalFound,
+        breakdown: piiScan.breakdown,
+      },
+      integrityReceipt,
+    };
 
     const responsePayload = {
       success: true,
       sessionId,
+      ownerId,
+      expiresAt: new Date(expiresAt).toISOString(),
       documentName: originalname,
       documentType: report.documentType,
       authenticityAudit,
+      securityReport,
       summary: {
         documentType: report.documentType,
-        fairnessScore: report.fairnessScore,
-        bias: report.bias,
-        clauseCount: report.clauseCount || clausesToEmbed.length,
-        executiveSummary: report.executiveSummary,
+        fairnessScore: report.fairnessScore ?? 0,
+        bias: report.bias || "Unclassified",
+        clauseCount: report.clauseCount ?? clausesToEmbed.length,
+        executiveSummary: report.executiveSummary || "",
       },
       riskScorecard: report.riskScorecard,
-      financialLedger: report.financialLedger,
-      obligations: report.obligations,
+      financialLedger: report.financialLedger || { fixedCommitments: [], contingentLiabilities: [] },
+      obligations: report.obligations || { user: [], counterparty: [] },
       clauses: clausesWithEmbeddings.map((c) => ({
         id: c.clauseId,
         clauseId: c.clauseId,
         title: c.title,
-        category: c.category || c.metadata?.category,
+        category: c.category || c.metadata?.category || "General",
         risk: c.riskLevel || c.metadata?.riskLevel || "LOW",
-        score: c.score || c.metadata?.score || 30,
-        page: c.pageNumber?.toString() || "1",
+        score: c.score ?? c.metadata?.score ?? 0,
+        page: c.pageNumber?.toString() || null,
         text: c.clauseText,
         plainLanguage: c.plainLanguage,
         connectedClauses: c.connectedClauses || c.metadata?.connectedClauses || [],
         financials: c.financials || c.metadata?.financials,
         obligations: c.obligations || c.metadata?.obligations,
       })),
-      dag: report.dag,
+      dag: report.dag || { nodes: [], edges: [] },
       tasks: savedTasks.map((st) => ({
         id: st._id.toString(),
         title: st.task.title,
@@ -193,26 +271,25 @@ export async function analyzeDocument(req, res, next) {
       tasksDetected: savedTasks.length,
     };
 
-    // Cache session response
-    sessionCache.set(sessionId, responsePayload);
+    pruneSessionCache();
+    sessionCache.set(sessionId, { ownerId, expiresAt, data: responsePayload });
 
-    // Register active document session for Grounded RAG Copilot
     documentSessionService.registerSession(sessionId, {
+      ownerId,
       documentName: originalname,
       documentType: report.documentType,
-      rawText: extraction.text,
+      rawText: safeTextForLlm,
       summary: responsePayload.summary,
-      financialLedger: report.financialLedger,
-      obligations: report.obligations,
+      financialLedger: responsePayload.financialLedger,
+      obligations: responsePayload.obligations,
       clauses: clausesWithEmbeddings,
-      dag: report.dag,
+      dag: responsePayload.dag,
       tasks: savedTasks,
     });
 
-    console.log(`✅ [Analyze] Completed analysis for session: ${sessionId} (Zero-disk wiped)`);
+    console.log(`✅ [Analyze] Completed session ${sessionId}`);
     return res.status(200).json(responsePayload);
   } catch (error) {
-    // Ensure buffer is dereferenced on error
     if (req.file) req.file.buffer = null;
     next(error);
   }
@@ -220,25 +297,103 @@ export async function analyzeDocument(req, res, next) {
 
 /**
  * GET /api/documents/:sessionId
- * Fetch stored analysis for session
+ * Ownership & TTL enforced document session lookup.
  */
 export async function getDocumentSession(req, res) {
   const { sessionId } = req.params;
-  const cached = sessionCache.get(sessionId);
+  const userId = req.user.id;
 
+  const cached = sessionCache.get(sessionId);
   if (cached) {
-    return res.json({ success: true, ...cached });
+    if (cached.expiresAt && Date.now() >= cached.expiresAt) {
+      sessionCache.delete(sessionId);
+    } else if (cached.ownerId !== userId) {
+      return res.status(403).json({
+        success: false,
+        error: "Forbidden: You do not have access to this document session.",
+      });
+    } else {
+      return res.json(cached.data);
+    }
   }
 
   const doc = documentSessionService.getSession(sessionId);
-  if (doc) {
-    return res.json({ success: true, ...doc });
+  if (!doc) {
+    return res.status(404).json({
+      success: false,
+      error: "Session expired or not found. LegalLens enforces 24-hour ephemeral expiry.",
+    });
   }
 
-  return res.status(404).json({
-    success: false,
-    error: "Session expired or not found. LegalLens enforces 24-hour ephemeral expiry.",
-  });
+  if (doc.ownerId !== userId) {
+    return res.status(403).json({
+      success: false,
+      error: "Forbidden: You do not have access to this document session.",
+    });
+  }
+
+  return res.json({ success: true, ...doc });
 }
 
-export default { analyzeDocument, getDocumentSession };
+/**
+ * DELETE /api/documents/:sessionId
+ * Ownership-enforced Immediate Ephemeral Purge Kill Switch.
+ */
+export async function purgeDocumentSession(req, res) {
+  const { sessionId } = req.params;
+  const userId = req.user.id;
+
+  const existing = documentSessionService.getSession(sessionId) || sessionCache.get(sessionId);
+  if (!existing) {
+    return res.status(404).json({
+      success: false,
+      error: "Session not found or already expired.",
+    });
+  }
+
+  if (existing.ownerId !== userId) {
+    return res.status(403).json({
+      success: false,
+      error: "Forbidden: You do not have permission to delete this document session.",
+    });
+  }
+
+  const clearedStores = [];
+  if (sessionCache.delete(sessionId)) clearedStores.push("sessionCache");
+  if (vectorService.deleteSessionClauses(sessionId)) clearedStores.push("vectorCache");
+  const removedTasks = purgeMemoryTasks(sessionId);
+  if (removedTasks > 0) clearedStores.push(`memoryTasks(${removedTasks})`);
+  if (documentSessionService.deleteSession(sessionId)) clearedStores.push("documentSession");
+
+  if (isConnected()) {
+    try {
+      await Promise.all([
+        VectorClause.deleteMany({ sessionId, ownerId: userId }),
+        TaskReminder.deleteMany({ sessionId, ownerId: userId }),
+        AuthenticityAudit.deleteMany({ sessionId, ownerId: userId }),
+      ]);
+      clearedStores.push("mongodb");
+    } catch (err) {
+      console.warn("⚠️ [Purge] MongoDB cleanup notice:", err.message);
+    }
+  }
+
+  const receipt = generatePurgeReceipt(sessionId, clearedStores);
+  console.log(`🧹 [Purge] Session ${sessionId} purged by owner (${clearedStores.join(", ") || "none"})`);
+  return res.status(200).json({ success: true, receipt });
+}
+
+/**
+ * Test helper: clear local session cache.
+ */
+export function _resetSessionCache() {
+  sessionCache.clear();
+}
+
+export default {
+  listDocumentSessions,
+  analyzeDocument,
+  getDocumentSession,
+  purgeDocumentSession,
+  _resetSessionCache,
+};

@@ -7,6 +7,11 @@ const taskReminderSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    ownerId: {
+      type: String,
+      required: true,
+      index: true,
+    },
     recipientEmail: {
       type: String,
       required: true,
@@ -76,6 +81,11 @@ const taskReminderSchema = new mongoose.Schema(
         type: String,
         required: true,
       },
+    },
+    expiresAt: {
+      type: Date,
+      default: () => new Date(Date.now() + 24 * 60 * 60 * 1000),
+      expires: 0, // Enforce 24-hour TTL retention on document-derived reminders
     },
   },
   { timestamps: true }

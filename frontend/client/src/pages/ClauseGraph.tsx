@@ -39,17 +39,8 @@ export default function ClauseGraph() {
   const edges = documentData.dag?.edges || [];
 
   const initialNodes = useMemo<PositionedNode[]>(() => {
-    const fallback = [
-      { id: "CLAUSE 04", title: "Rent", tone: "neutral" as const, px: 140, py: 120 },
-      { id: "CLAUSE 07", title: "Renewal", tone: "neutral" as const, px: 140, py: 380 },
-      { id: "CLAUSE 12", title: "Termination", tone: "coral" as const, px: 470, py: 245 },
-      { id: "CLAUSE 18", title: "Deposit", tone: "amber" as const, px: 790, py: 120 },
-      { id: "CLAUSE 21", title: "Penalty", tone: "coral" as const, px: 790, py: 380 },
-      { id: "CLAUSE 24", title: "Disputes", tone: "lime" as const, px: 470, py: 475 },
-    ];
-
     if (rawNodes.length === 0) {
-      return fallback.map((n) => ({ ...n, label: n.id, risk: n.tone === "coral" ? "HIGH" : "LOW" }));
+      return [];
     }
 
     const cols = Math.max(2, Math.min(3, Math.ceil(Math.sqrt(rawNodes.length))));
@@ -78,7 +69,7 @@ export default function ClauseGraph() {
   }, [rawNodes]);
 
   const [positions, setPositions] = useState<Record<string, { px: number; py: number }>>({});
-  const [selectedId, setSelectedId] = useState<string>(() => initialNodes[0]?.id || "CLAUSE 12");
+  const [selectedId, setSelectedId] = useState<string>(() => initialNodes[0]?.id || "");
   const [zoom, setZoom] = useState(1);
   const [showHelp, setShowHelp] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -159,7 +150,7 @@ export default function ClauseGraph() {
   const resetLayout = () => {
     setPositions({});
     setZoom(1);
-    setSelectedId(initialNodes[0]?.id || "CLAUSE 12");
+    setSelectedId(initialNodes[0]?.id || "");
   };
 
   return (

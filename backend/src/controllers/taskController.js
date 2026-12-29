@@ -1,11 +1,14 @@
 import TaskReminder from "../models/TaskReminder.js";
-import { verifyActionToken, generateActionToken } from "../utils/tokenGenerator.js";
+import { verifyActionToken, generateActionToken, escapeHtml } from "../utils/tokenGenerator.js";
 import { cancelTaskJobs, scheduleTaskReminders } from "../config/agenda.js";
 import { isConnected } from "../config/db.js";
+import documentSessionService from "../services/documentSessionService.js";
 import { nanoid } from "nanoid";
 
 // Memory storage fallback for tasks when DB is offline
 const memoryTasks = new Map();
+// Replay protection for one-time action tokens
+const consumedActionTokens = new Set();
 
 /**
  * Register tasks created during document analysis when DB is offline
@@ -20,18 +23,42 @@ export function registerMemoryTasks(tasks = []) {
 }
 
 /**
+ * Purge all in-memory tasks for a given sessionId (Kill Switch)
+ */
+export function purgeMemoryTasks(sessionId) {
+  let removed = 0;
+  for (const [id, task] of memoryTasks.entries()) {
+    if (task.sessionId === sessionId) {
+      memoryTasks.delete(id);
+      removed++;
+    }
+  }
+  return removed;
+}
+
+/**
  * GET /api/tasks/action
- * Handles one-click HMAC action URLs from emails: ?taskId=...&action=done|snooze&token=...
+ * Handles expiring, replay-resistant one-click HMAC action URLs from emails.
  */
 export async function handleAction(req, res) {
   const { taskId, action, token, hours = 24 } = req.query;
 
-  // 1. Verify HMAC cryptographic signature
+  // 1. Verify HMAC cryptographic signature & expiration
   const isValid = verifyActionToken(taskId, action, token);
   if (!isValid) {
     return res.status(403).send(renderActionHtml({
       title: "Action Verification Failed",
       message: "This action link is invalid, altered, or expired.",
+      status: "ERROR",
+    }));
+  }
+
+  // 2. Replay protection: prevent reuse of already-consumed "done" action tokens
+  const tokenKey = `${taskId}:${action}:${token}`;
+  if (action === "done" && consumedActionTokens.has(tokenKey)) {
+    return res.status(409).send(renderActionHtml({
+      title: "Action Already Completed",
+      message: "This one-click action link has already been used.",
       status: "ERROR",
     }));
   }
@@ -46,15 +73,19 @@ export async function handleAction(req, res) {
   }
 
   if (!taskDoc) {
-    taskDoc = memoryTasks.get(taskId) || {
-      _id: taskId,
-      task: { title: "Contractual Obligation" },
-      status: "PENDING",
-    };
+    taskDoc = memoryTasks.get(taskId);
   }
 
-  // 2. Process Action
+  if (!taskDoc) {
+    return res.status(404).send(renderActionHtml({
+      title: "Reminder Not Found",
+      message: "This reminder may have expired or been purged.",
+      status: "ERROR",
+    }));
+  }
+
   if (action === "done") {
+    consumedActionTokens.add(tokenKey);
     taskDoc.status = "COMPLETED";
     if (isConnected() && taskDoc.save) {
       await taskDoc.save();
@@ -65,14 +96,13 @@ export async function handleAction(req, res) {
 
     return res.send(renderActionHtml({
       title: "Task Marked as Completed",
-      message: `The obligation "<strong>${taskDoc.task.title}</strong>" has been recorded as satisfied. Remaining email dispatches have been cancelled.`,
+      message: `The obligation "<strong>${escapeHtml(taskDoc.task.title)}</strong>" has been recorded as satisfied. Remaining email dispatches have been cancelled.`,
       status: "COMPLETED",
-      taskTitle: taskDoc.task.title,
     }));
   }
 
   if (action === "snooze") {
-    const snoozeHours = Number(hours) || 24;
+    const snoozeHours = Math.min(168, Math.max(1, Number(hours) || 24));
     const snoozedUntil = new Date(Date.now() + snoozeHours * 60 * 60 * 1000);
     taskDoc.status = "SNOOZED";
     taskDoc.snoozedUntil = snoozedUntil;
@@ -85,9 +115,8 @@ export async function handleAction(req, res) {
 
     return res.send(renderActionHtml({
       title: `Reminder Snoozed for ${snoozeHours} Hours`,
-      message: `We will nudge you again on <strong>${snoozedUntil.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</strong> regarding "${taskDoc.task.title}".`,
+      message: `We will nudge you again on <strong>${escapeHtml(snoozedUntil.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))}</strong> regarding "${escapeHtml(taskDoc.task.title)}".`,
       status: "SNOOZED",
-      taskTitle: taskDoc.task.title,
     }));
   }
 
@@ -100,85 +129,83 @@ export async function handleAction(req, res) {
 
 /**
  * GET /api/tasks
- * Return tasks for active session or all tasks
+ * Returns ONLY tasks owned by the authenticated user.
  */
 export async function getTasks(req, res) {
   const { sessionId } = req.query;
+  const userId = req.user.id;
+
+  // If a specific sessionId is requested, verify ownership first
+  if (sessionId) {
+    const session = documentSessionService.getSession(String(sessionId));
+    if (session && session.ownerId !== userId) {
+      return res.status(403).json({
+        success: false,
+        error: "Forbidden: You do not have access to tasks for this session.",
+      });
+    }
+  }
 
   if (isConnected()) {
     try {
-      const query = sessionId ? { sessionId } : {};
+      const query = { ownerId: userId };
+      if (sessionId) query.sessionId = String(sessionId);
       const tasks = await TaskReminder.find(query).sort({ "task.deadline": 1 }).lean();
-      if (tasks.length > 0) {
-        return res.json({
-          success: true,
-          tasks: tasks.map(formatTaskResponse),
-        });
-      }
+      return res.json({
+        success: true,
+        tasks: tasks.map(formatTaskResponse),
+      });
     } catch (err) {
       console.warn("⚠️ [Tasks] DB query error:", err.message);
     }
   }
 
-  const memoryList = Array.from(memoryTasks.values()).filter(
-    (t) => !sessionId || t.sessionId === sessionId
-  );
+  const now = Date.now();
+  const memoryList = Array.from(memoryTasks.values()).filter((t) => {
+    if (t.expiresAt && now >= new Date(t.expiresAt).getTime()) {
+      memoryTasks.delete(t._id?.toString() || t.id);
+      return false;
+    }
+    if (t.ownerId !== userId) return false;
+    if (sessionId && t.sessionId !== String(sessionId)) return false;
+    return true;
+  });
 
-  if (memoryList.length > 0) {
-    return res.json({ success: true, tasks: memoryList.map(formatTaskResponse) });
-  }
-
-  // Default seed tasks for demo workspace
-  const demoTasks = [
-    {
-      id: "task_demo_1",
-      title: "Serve 60-day termination notice",
-      clause: "Clause 12 · Page 5",
-      date: "30 JAN 2027",
-      time: "18:30 IST",
-      impact: "₹20,000 penalty if missed",
-      tone: "coral",
-      status: "PENDING",
-    },
-    {
-      id: "task_demo_2",
-      title: "Confirm renewal decision",
-      clause: "Clause 07 · Page 4",
-      date: "01 DEC 2026",
-      time: "09:00 IST",
-      impact: "Renewal window opens",
-      tone: "amber",
-      status: "PENDING",
-    },
-    {
-      id: "task_demo_3",
-      title: "Request deposit return inspection",
-      clause: "Clause 18 · Page 7",
-      date: "01 MAR 2027",
-      time: "10:00 IST",
-      impact: "₹25,000 deposit recovery",
-      tone: "lime",
-      status: "SCHEDULED",
-    },
-  ];
-
-  return res.json({ success: true, tasks: demoTasks });
+  return res.json({ success: true, tasks: memoryList.map(formatTaskResponse) });
 }
 
 /**
  * POST /api/tasks
- * Create custom reminder from UI
+ * Create custom reminder scoped to authenticated user.
  */
 export async function createTask(req, res) {
-  const { sessionId = "sess_custom", title, deadline, clauseRef, recipientEmail } = req.body;
+  const { sessionId = "", title, deadline, clauseRef, recipientEmail } = req.body || {};
+  const userId = req.user.id;
 
-  if (!title || !deadline) {
-    return res.status(400).json({ success: false, error: "Title and deadline are required." });
+  if (!title || typeof title !== "string" || !title.trim() || title.length > 200) {
+    return res.status(400).json({ success: false, error: "A valid task title (1–200 chars) is required." });
+  }
+  if (!deadline) {
+    return res.status(400).json({ success: false, error: "A valid deadline timestamp is required." });
   }
 
   const deadlineDate = new Date(deadline);
-  const tempId = `task_${Date.now()}_${nanoid(6)}`;
+  if (Number.isNaN(deadlineDate.getTime())) {
+    return res.status(400).json({ success: false, error: "Invalid deadline date format." });
+  }
 
+  // If linked to a document session, verify ownership
+  if (sessionId) {
+    const session = documentSessionService.getSession(String(sessionId));
+    if (session && session.ownerId !== userId) {
+      return res.status(403).json({
+        success: false,
+        error: "Forbidden: Cannot attach a reminder to another user's document session.",
+      });
+    }
+  }
+
+  const tempId = `task_${Date.now()}_${nanoid(6)}`;
   const doneToken = generateActionToken(tempId, "done");
   const snoozeToken = generateActionToken(tempId, "snooze");
 
@@ -190,12 +217,13 @@ export async function createTask(req, res) {
   ];
 
   const taskData = {
-    sessionId,
-    recipientEmail: recipientEmail || process.env.SMTP_USER || "user@example.com",
+    sessionId: sessionId || `sess_custom_${userId}`,
+    ownerId: userId,
+    recipientEmail: recipientEmail || req.user.email || process.env.SMTP_USER || "user@example.com",
     documentName: "User Created Milestone",
     task: {
-      title,
-      clauseRef: clauseRef || "User Milestone",
+      title: title.trim(),
+      clauseRef: clauseRef ? String(clauseRef).slice(0, 120) : "User Milestone",
       description: "Custom task added from LegalLens Radar",
       deadline: deadlineDate,
       financialImpact: "Operational compliance deadline",
@@ -203,6 +231,7 @@ export async function createTask(req, res) {
     schedule,
     status: "PENDING",
     actionTokens: { doneToken, snoozeToken },
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
   };
 
   if (isConnected()) {
@@ -214,27 +243,33 @@ export async function createTask(req, res) {
       await scheduleTaskReminders(taskDoc);
       return res.status(201).json({ success: true, task: formatTaskResponse(taskDoc) });
     } catch (err) {
-      console.warn(err.message);
+      console.warn("⚠️ [Tasks] DB save notice:", err.message);
     }
   }
 
   const memoryItem = { ...taskData, _id: tempId };
   memoryTasks.set(tempId, memoryItem);
-
   return res.status(201).json({ success: true, task: formatTaskResponse(memoryItem) });
 }
 
 /**
  * PATCH /api/tasks/:id/toggle
- * Toggle completed state from the frontend UI
+ * Toggle completed state strictly for the owning user.
  */
 export async function toggleTask(req, res) {
   const { id } = req.params;
+  const userId = req.user.id;
 
   if (isConnected()) {
     try {
       const taskDoc = await TaskReminder.findById(id);
       if (taskDoc) {
+        if (taskDoc.ownerId !== userId) {
+          return res.status(403).json({
+            success: false,
+            error: "Forbidden: You do not have permission to modify this task.",
+          });
+        }
         taskDoc.status = taskDoc.status === "COMPLETED" ? "PENDING" : "COMPLETED";
         await taskDoc.save();
         if (taskDoc.status === "COMPLETED") {
@@ -243,22 +278,36 @@ export async function toggleTask(req, res) {
         return res.json({ success: true, task: formatTaskResponse(taskDoc) });
       }
     } catch (e) {
-      console.warn(e.message);
+      console.warn("⚠️ [Tasks] DB toggle notice:", e.message);
     }
   }
 
   const memTask = memoryTasks.get(id);
-  if (memTask) {
-    memTask.status = memTask.status === "COMPLETED" ? "PENDING" : "COMPLETED";
-    memoryTasks.set(id, memTask);
-    return res.json({ success: true, task: formatTaskResponse(memTask) });
+  if (!memTask) {
+    return res.status(404).json({
+      success: false,
+      error: "Task not found or has expired.",
+    });
   }
 
-  // If toggling a demo task
-  return res.json({
-    success: true,
-    task: { id, status: "COMPLETED" },
-  });
+  if (memTask.ownerId !== userId) {
+    return res.status(403).json({
+      success: false,
+      error: "Forbidden: You do not have permission to modify this task.",
+    });
+  }
+
+  memTask.status = memTask.status === "COMPLETED" ? "PENDING" : "COMPLETED";
+  memoryTasks.set(id, memTask);
+  return res.json({ success: true, task: formatTaskResponse(memTask) });
+}
+
+/**
+ * Test helper: reset in-memory tasks store.
+ */
+export function _resetMemoryTasks() {
+  memoryTasks.clear();
+  consumedActionTokens.clear();
 }
 
 function formatTaskResponse(st) {
@@ -283,10 +332,11 @@ function formatTaskResponse(st) {
   };
 }
 
-function renderActionHtml({ title, message, status, taskTitle }) {
+function renderActionHtml({ title, message, status }) {
   const isSuccess = status === "COMPLETED" || status === "SNOOZED";
   const badgeColor = isSuccess ? "#bef264" : "#f87171";
   const badgeBg = isSuccess ? "rgba(190, 242, 100, 0.15)" : "rgba(248, 113, 113, 0.15)";
+  const safeTitle = escapeHtml(title);
 
   return `
 <!DOCTYPE html>
@@ -294,7 +344,7 @@ function renderActionHtml({ title, message, status, taskTitle }) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title} — LegalLens</title>
+  <title>${safeTitle} — LegalLens</title>
   <style>
     body { margin: 0; background: #0b0f17; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #e6edf3; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
     .card { background: #131926; border: 1px solid #1f293d; border-radius: 16px; padding: 40px; max-width: 480px; width: 100%; box-shadow: 0 20px 50px rgba(0,0,0,0.5); text-align: center; }
@@ -309,9 +359,9 @@ function renderActionHtml({ title, message, status, taskTitle }) {
 <body>
   <div class="card">
     <div class="icon">${isSuccess ? "✓" : "✕"}</div>
-    <h1>${title}</h1>
+    <h1>${safeTitle}</h1>
     <p>${message}</p>
-    <a href="${process.env.FRONTEND_URL || "http://localhost:3000"}" class="btn">Open LegalLens Workspace</a>
+    <a href="${escapeHtml(process.env.FRONTEND_URL || "http://localhost:3000")}" class="btn">Open LegalLens Workspace</a>
     <div class="seal">LegalLens Zero-Persistent Document Intelligence · Ephemeral Session</div>
   </div>
 </body>
@@ -319,4 +369,12 @@ function renderActionHtml({ title, message, status, taskTitle }) {
   `;
 }
 
-export default { handleAction, getTasks, createTask, toggleTask, registerMemoryTasks };
+export default {
+  handleAction,
+  getTasks,
+  createTask,
+  toggleTask,
+  registerMemoryTasks,
+  purgeMemoryTasks,
+  _resetMemoryTasks,
+};

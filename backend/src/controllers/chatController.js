@@ -5,49 +5,52 @@ import documentSessionService from "../services/documentSessionService.js";
 
 /**
  * POST /api/chat/query
- * Graph-Augmented RAG Copilot query pipeline
+ * Authenticated, owner-scoped Graph-Augmented RAG Copilot query pipeline.
+ * NEVER falls back to another user's document or unrelated demo data.
  */
 export async function queryChat(req, res, next) {
   try {
-    const { sessionId, question } = req.body;
+    const { sessionId, question } = req.body || {};
 
-    if (!question || typeof question !== "string") {
+    if (!sessionId || typeof sessionId !== "string" || !sessionId.trim()) {
+      return res.status(400).json({
+        success: false,
+        error: "An explicit document sessionId is required.",
+      });
+    }
+
+    if (!question || typeof question !== "string" || !question.trim()) {
       return res.status(400).json({
         success: false,
         error: "A valid question string is required.",
       });
     }
 
-    // Resolve active session ID (auto-routes to recently uploaded document if present)
-    const effectiveSessionId = documentSessionService.getActiveSessionId(sessionId);
-    const documentContext = documentSessionService.getDocumentContext(effectiveSessionId);
+    if (question.length > 2000) {
+      return res.status(400).json({
+        success: false,
+        error: "Question exceeds maximum allowed length of 2000 characters.",
+      });
+    }
 
-    console.log(`💬 [Chat] Query for document "${documentContext.documentName}" (${effectiveSessionId}): "${question}"`);
+    // Strict ownership & expiry check (throws 404 if missing/expired, 403 if wrong owner)
+    const documentContext = documentSessionService.getDocumentContext(sessionId.trim(), req.user.id);
+
+    console.log(`💬 [Chat] Scoped query on session ${documentContext.sessionId} for user ${req.user.id}`);
 
     // 1. Generate query embedding (768 dims)
     const queryEmbedding = await geminiService.generateEmbedding(question);
 
-    // 2. Hybrid Search on the target document
+    // 2. Hybrid Search strictly scoped to the verified session
     let retrieved = await vectorService.searchSimilarClauses(
-      effectiveSessionId,
+      documentContext.sessionId,
       question,
       queryEmbedding,
       4
     );
 
-    // If active session vector search returned nothing, check documentContext clauses
-    if ((!retrieved || retrieved.length === 0) && documentContext.clauses && documentContext.clauses.length > 0) {
+    if ((!retrieved || retrieved.length === 0) && documentContext.clauses?.length > 0) {
       retrieved = documentContext.clauses.slice(0, 4);
-    }
-
-    // Fallback to demo clauses ONLY if no uploaded document is present in the system
-    if ((!retrieved || retrieved.length === 0) && !documentContext.hasUploadedDoc) {
-      retrieved = await vectorService.searchSimilarClauses(
-        "sess_demo_default",
-        question,
-        queryEmbedding,
-        4
-      );
     }
 
     // 3. Graph Traversal: 1-hop adjacency expansion over connectedClauses
@@ -55,7 +58,11 @@ export async function queryChat(req, res, next) {
     let graphPath = [];
 
     if (expandedClauses.length > 0) {
-      const graphResult = await graphService.traverseAdjacency(effectiveSessionId, expandedClauses, 1);
+      const graphResult = await graphService.traverseAdjacency(
+        documentContext.sessionId,
+        expandedClauses,
+        1
+      );
       expandedClauses = graphResult.expandedClauses || expandedClauses;
       graphPath = graphResult.graphPath || [];
     }
@@ -68,34 +75,30 @@ export async function queryChat(req, res, next) {
       documentContext,
     });
 
-    // Check if client requested SSE stream
     if (req.headers.accept === "text/event-stream") {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
 
-      // Send answer text in chunks
       const words = (chatResult.answer || "").split(" ");
       for (let i = 0; i < words.length; i += 3) {
         const chunk = words.slice(i, i + 3).join(" ") + " ";
         res.write(`event: chunk\ndata: ${JSON.stringify({ text: chunk })}\n\n`);
       }
 
-      // Send metadata
       res.write(
         `event: metadata\ndata: ${JSON.stringify({
           citations: chatResult.citations,
           graphPath: chatResult.connectedClauses,
         })}\n\n`
       );
-
       res.write("event: end\ndata: [DONE]\n\n");
       return res.end();
     }
 
-    // Default JSON response
     return res.status(200).json({
       success: true,
+      sessionId: documentContext.sessionId,
       answer: chatResult.answer,
       citations: chatResult.citations,
       connectedClauses: chatResult.connectedClauses,

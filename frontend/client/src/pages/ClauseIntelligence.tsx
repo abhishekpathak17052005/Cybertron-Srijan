@@ -51,18 +51,8 @@ export default function ClauseIntelligence() {
   const selectedClause = useMemo(() => {
     return (
       clauses.find((c) => c.id === selectedId || c.clauseId === selectedId) ||
-      clauses[0] || {
-        id: "CLAUSE 12",
-        clauseId: "CLAUSE_12",
-        title: "Termination and notice period",
-        category: "Termination",
-        risk: "HIGH",
-        page: "5",
-        score: 82,
-        text: "Either party may terminate this agreement by providing a 60-day written notice to the other party.",
-        plainLanguage: "This clause gives either party a defined exit path, but your notice obligation is strict. Missing the 60-day window activates a separate financial penalty.",
-        connectedClauses: ["CLAUSE 07", "CLAUSE 21"],
-      }
+      clauses[0] ||
+      null
     );
   }, [clauses, selectedId]);
 
@@ -184,7 +174,7 @@ export default function ClauseIntelligence() {
               <button
                 key={clause.id}
                 className={`browser-row ${
-                  selectedClause.id === clause.id || selectedClause.clauseId === clause.id ? "selected" : ""
+                  selectedClause && (selectedClause.id === clause.id || selectedClause.clauseId === clause.id) ? "selected" : ""
                 }`}
                 onClick={() => {
                   setSelectedId(clause.id);
@@ -218,6 +208,14 @@ export default function ClauseIntelligence() {
         </section>
 
         <aside className="panel clause-detail">
+          {!selectedClause ? (
+            <div className="empty-search" style={{ padding: "80px 24px" }}>
+              <FileText size={22} />
+              <strong>No clauses extracted yet.</strong>
+              <span>Upload a document to inspect extracted sections and risks.</span>
+            </div>
+          ) : (
+            <>
           <div className="detail-top">
             <span className={`risk-label-badge ${selectedClause.risk.toLowerCase()}`}>
               {selectedClause.risk} RISK
@@ -335,6 +333,8 @@ export default function ClauseIntelligence() {
           >
             <FileText size={15} /> View in Clause Graph <ArrowUpRight size={14} />
           </button>
+            </>
+          )}
         </aside>
       </div>
     </div>

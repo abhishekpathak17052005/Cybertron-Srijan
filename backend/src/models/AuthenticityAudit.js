@@ -7,6 +7,11 @@ const authenticityAuditSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    ownerId: {
+      type: String,
+      required: true,
+      index: true,
+    },
     fileName: {
       type: String,
       required: true,

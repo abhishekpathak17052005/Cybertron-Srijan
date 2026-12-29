@@ -207,6 +207,33 @@ export async function runErrorLevelAnalysis(fileBuffer, mimetype = "", originaln
       details = `Uniform compression artifacts consistent with mobile scanning / messaging transmission (average delta ${avgDelta.toFixed(1)}).`;
     }
 
+    // Build a compact visual ELA tamper heatmap PNG strictly in RAM (max 560px wide)
+    let elaHeatmapDataUrl = null;
+    try {
+      const heatmapBuf = Buffer.alloc(pixelCount * 3);
+      for (let p = 0; p < pixelCount; p++) {
+        const i = p * channels;
+        const rDiff = Math.abs(origData[i] - resavedData[i]);
+        const gDiff = Math.abs(origData[i + 1] - resavedData[i + 1]);
+        const bDiff = Math.abs(origData[i + 2] - resavedData[i + 2]);
+        const amplified = Math.min(255, Math.round(((rDiff + gDiff + bDiff) / 3) * 14));
+        const hi = p * 3;
+        // High-contrast cyber heatmap: dark ink -> amber -> coral red for high delta
+        heatmapBuf[hi] = Math.min(255, amplified * 1.35);
+        heatmapBuf[hi + 1] = amplified > 140 ? Math.max(0, 255 - amplified) : Math.round(amplified * 0.72);
+        heatmapBuf[hi + 2] = amplified > 180 ? 45 : Math.round(amplified * 0.25);
+      }
+      const pngBuffer = await sharp(heatmapBuf, {
+        raw: { width: info.width, height: info.height, channels: 3 },
+      })
+        .resize({ width: 560, withoutEnlargement: true })
+        .png({ compressionLevel: 8 })
+        .toBuffer();
+      elaHeatmapDataUrl = `data:image/png;base64,${pngBuffer.toString("base64")}`;
+    } catch (hmErr) {
+      console.warn("⚠️ [Forensics] Heatmap render skipped:", hmErr.message);
+    }
+
     return {
       elaPassed: !hasTamperAlert,
       tamperAlert: hasTamperAlert,
@@ -215,6 +242,7 @@ export async function runErrorLevelAnalysis(fileBuffer, mimetype = "", originaln
       maxCompressionDiscrepancy: parseFloat(maxLocalDelta.toFixed(2)),
       sourceType,
       details,
+      elaHeatmapDataUrl,
     };
   } catch (err) {
     console.warn("⚠️ [Forensics] ELA analysis notice:", err.message);

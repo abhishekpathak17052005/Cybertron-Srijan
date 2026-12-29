@@ -13,40 +13,62 @@ import express from "express";
 import cors from "cors";
 import { connectDB, isConnected } from "./src/config/db.js";
 import { initAgenda, getAgenda } from "./src/config/agenda.js";
+import authRoutes from "./src/routes/authRoutes.js";
 import documentRoutes from "./src/routes/documentRoutes.js";
 import chatRoutes from "./src/routes/chatRoutes.js";
 import taskRoutes from "./src/routes/taskRoutes.js";
 import errorHandler from "./src/middleware/errorHandler.js";
+import { securityHeaders, createRateLimiter } from "./src/middleware/securityMiddleware.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// CORS Configuration
+// Security headers (Helmet-equivalent)
+app.disable("x-powered-by");
+app.use(securityHeaders);
+
+// Strict CORS Configuration
 const allowedOrigins = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
   "http://localhost:5173",
+  "http://127.0.0.1:5173",
   process.env.FRONTEND_URL,
 ].filter(Boolean);
+
+const isPrivateLanOrigin = (origin) =>
+  /^https?:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$/.test(origin);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. mobile apps, curl, email links)
+      // Allow requests with no origin (e.g. curl, email links, server-to-server)
       if (!origin) return callback(null, true);
       if (
         allowedOrigins.includes(origin) ||
         origin.endsWith(".vercel.app") ||
-        origin.includes("localhost") ||
-        origin.includes("127.0.0.1")
+        (process.env.NODE_ENV !== "production" && isPrivateLanOrigin(origin))
       ) {
         return callback(null, true);
       }
-      return callback(null, true); // Permissive in dev for smooth pair-programming
+      return callback(new Error("CORS policy: Origin not allowed"), false);
     },
     credentials: true,
+    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
   })
 );
+
+// Rate Limiters (DoS & API-quota protection)
+const uploadLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 12,
+  message: "Too many document uploads. Please wait a minute before uploading again.",
+});
+const chatLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 30,
+  message: "Too many copilot queries. Please wait a minute and try again.",
+});
 
 // Standard parsers
 app.use(express.json({ limit: "10mb" }));
@@ -63,9 +85,12 @@ app.get(["/health", "/api/health"], (_req, res) => {
   });
 });
 
-// API Routes
+// API Routes (with rate limiters)
+app.use("/api/auth", authRoutes);
+app.use("/api/documents/analyze", uploadLimiter);
+app.use("/api/documents/verify-authenticity", uploadLimiter);
 app.use("/api/documents", documentRoutes);
-app.use("/api/chat", chatRoutes);
+app.use("/api/chat", chatLimiter, chatRoutes);
 app.use("/api/tasks", taskRoutes);
 
 // Root greeting

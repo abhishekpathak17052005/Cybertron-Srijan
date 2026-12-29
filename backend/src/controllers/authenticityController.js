@@ -69,6 +69,7 @@ export async function runFullAuthenticityAudit({
       avgCompressionDelta: forensicResult.avgCompressionDelta,
       maxCompressionDiscrepancy: forensicResult.maxCompressionDiscrepancy,
       details: forensicResult.details,
+      elaHeatmapDataUrl: forensicResult.elaHeatmapDataUrl || null,
     },
     statutory: {
       qrDetected: statutoryResult.qrDetected,

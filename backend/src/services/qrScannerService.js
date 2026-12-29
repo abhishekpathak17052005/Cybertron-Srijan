@@ -216,17 +216,14 @@ async function decodeBarcodeFromBuffer(imageBuffer) {
   const reader = new MultiFormatReader();
 
   const passes = [
-    // Pass 1: Standard grayscale at 1800px width
-    async (img) => img.resize({ width: 1800, withoutEnlargement: true }).grayscale(),
-    // Pass 2: Contrast normalized & sharpened (ideal for low-contrast mobile scans)
-    async (img) => img.resize({ width: 1800, withoutEnlargement: true }).grayscale().normalize().sharpen(),
-    // Pass 3: Threshold binarization
-    async (img) => img.resize({ width: 1800, withoutEnlargement: true }).grayscale().threshold(128),
-    // Pass 4: Top 45% crop (e-stamps place the QR code in the upper header)
+    // Pass 1: Standard grayscale at 1000px width (fast & reliable for QR)
+    async (img) => img.rotate().resize({ width: 1000, withoutEnlargement: true }).grayscale().normalize(),
+    // Pass 2: Top 45% crop (e-stamps place the QR code in the upper header)
     async (img) => {
-      const meta = await img.metadata();
+      const rotated = img.rotate();
+      const meta = await rotated.metadata();
       const topHeight = Math.max(120, Math.floor((meta.height || 1000) * 0.45));
-      return img.extract({ left: 0, top: 0, width: meta.width || 1000, height: topHeight }).resize({ width: 1600, withoutEnlargement: true }).grayscale().normalize();
+      return rotated.extract({ left: 0, top: 0, width: meta.width || 1000, height: topHeight }).resize({ width: 1000, withoutEnlargement: true }).grayscale().normalize().sharpen();
     },
   ];
 
@@ -386,15 +383,16 @@ export async function extractStatutoryQR(
     if (certNo) {
       return {
         qrDetected: true,
-        verified: true,
-        registryDomain: registryDomain || "stockholding.com",
+        verified: false,
+        verificationStatus: "QR_DECODED",
+        registryDomain: registryDomain || null,
         certificateNumber: certNo,
         stampAmountPaid: amount,
-        statutoryScore: isGovVerified ? 95 : 88,
+        statutoryScore: isGovVerified ? 82 : 70,
         rawPayload: qrResult,
         details: isGovVerified
-          ? `Optical e-Stamp QR verified against official registry endpoint (${registryDomain || "stockholding.com"}). Cert #${certNo}.`
-          : `2D Barcode detected and parsed. Cert #${certNo}.`,
+          ? `Optical QR decoded referencing registry domain (${registryDomain || "official portal"}). Cert #${certNo}. Live independent registry verification is unavailable in this environment.`
+          : `2D Barcode decoded. Cert #${certNo}. Live independent registry verification is unavailable.`,
       };
     }
   }
@@ -408,22 +406,23 @@ export async function extractStatutoryQR(
 
   if (detectedCert || detectedDomain || detectedSro) {
     const certNumber = detectedCert || null;
-    const registryDomain = detectedDomain || (detectedSro ? "igrmaharashtra.gov.in" : "stockholding.com");
-    const amountPaid = detectedAmount || "₹500";
+    const registryDomain = detectedDomain || (detectedSro ? "igrmaharashtra.gov.in" : null);
+    const amountPaid = detectedAmount || null;
 
     const hasCert = !!certNumber;
 
     return {
       qrDetected: false,
-      verified: true,
+      verified: false,
+      verificationStatus: hasCert ? "CERTIFICATE_DETECTED" : "VERIFICATION_UNAVAILABLE",
       registryDomain,
       certificateNumber: certNumber,
       stampAmountPaid: amountPaid,
-      statutoryScore: hasCert ? 85 : 72,
+      statutoryScore: hasCert ? 70 : 55,
       rawPayload: null,
       details: hasCert
-        ? `Official statutory certificate detected (${registryDomain}, Cert #${certNumber}).`
-        : `Statutory registration reference detected (${registryDomain}). Certificate number pending OCR clarification.`,
+        ? `Certificate reference detected in text (${certNumber}${registryDomain ? `, ${registryDomain}` : ""}). Independent live registry verification unavailable.`
+        : `Statutory registration reference detected (${registryDomain || "SRO"}). Certificate number could not be confirmed; verification unavailable.`,
     };
   }
 
@@ -431,12 +430,13 @@ export async function extractStatutoryQR(
   return {
     qrDetected: false,
     verified: false,
+    verificationStatus: "VERIFICATION_UNAVAILABLE",
     registryDomain: null,
     certificateNumber: null,
     stampAmountPaid: null,
-    statutoryScore: 45,
+    statutoryScore: 40,
     rawPayload: null,
-    details: "No verifiable e-Stamp QR barcode or official registry certificate found in document header.",
+    details: "No verifiable e-Stamp QR barcode or official registry certificate found in document.",
   };
 }
 

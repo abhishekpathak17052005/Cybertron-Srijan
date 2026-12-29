@@ -385,8 +385,16 @@ function cosineSimilarity(vecA, vecB) {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+/**
+ * Delete cached vector clauses for a session (manual purge / expiry cleanup)
+ */
+export function deleteSessionClauses(sessionId) {
+  return inMemoryClauseCache.delete(sessionId);
+}
+
 export default {
   storeClauses,
   searchSimilarClauses,
   getClausesBySession,
+  deleteSessionClauses,
 };

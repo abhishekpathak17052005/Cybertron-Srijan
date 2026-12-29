@@ -7,6 +7,7 @@ import {
   FileText,
   LayoutDashboard,
   Loader2,
+  LogOut,
   Network,
   Search,
   Settings2,
@@ -23,6 +24,7 @@ import Landing from "./pages/Landing";
 import Reminders from "./pages/Reminders";
 import Settings from "./pages/Settings";
 import { DocumentProvider, useDocument } from "./contexts/DocumentContext";
+import { AUTH_TOKEN_KEY, AUTH_USER_KEY, clearClientSession, fetchCurrentUser, logoutAccount } from "./services/api";
 
 const navItems = [
   { label: "Overview", icon: LayoutDashboard },
@@ -53,9 +55,38 @@ function AppContent() {
   });
   const [showUpload, setShowUpload] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [recipientEmail, setRecipientEmail] = useState("om.mehta@example.com");
+  const [userProfile, setUserProfile] = useState<{ id?: string; name: string; email: string } | null>(() => {
+    try {
+      const token = localStorage.getItem(AUTH_TOKEN_KEY);
+      const saved = localStorage.getItem(AUTH_USER_KEY);
+      if (token && saved) return JSON.parse(saved);
+    } catch {
+      // ignore invalid cache
+    }
+    return null;
+  });
+  const [recipientEmail, setRecipientEmail] = useState(userProfile?.email || "");
+  const [redactPii, setRedactPii] = useState(true);
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Verify existing auth token against backend on load
+  useEffect(() => {
+    const token = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!token) return;
+    fetchCurrentUser()
+      .then((res) => {
+        if (res?.success && res?.user) {
+          setUserProfile(res.user);
+          setRecipientEmail(res.user.email || "");
+          localStorage.setItem(AUTH_USER_KEY, JSON.stringify(res.user));
+        }
+      })
+      .catch(() => {
+        clearClientSession();
+        setUserProfile(null);
+      });
+  }, []);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -87,7 +118,7 @@ function AppContent() {
 
   const startAnalysis = async () => {
     if (!selectedFile) return;
-    const success = await uploadDocument(selectedFile, recipientEmail);
+    const success = await uploadDocument(selectedFile, recipientEmail, redactPii);
     if (success) {
       setTimeout(() => {
         setShowUpload(false);
@@ -97,37 +128,28 @@ function AppContent() {
     }
   };
 
-  const [userProfile, setUserProfile] = useState(() => {
-    try {
-      const saved = localStorage.getItem("legallens_user");
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // fallback
-    }
-    return { name: "Om Mehta", email: "om.mehta@example.com" };
-  });
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("legallens_user");
-      if (saved) setUserProfile(JSON.parse(saved));
-    } catch {}
-  }, [currentPath]);
-
-  const userInitials = userProfile.name
+  const userInitials = userProfile?.name
     ? userProfile.name
         .split(" ")
         .map((n: string) => n[0])
         .join("")
         .toUpperCase()
-        .slice(0, 2) || "OM"
-    : "OM";
+        .slice(0, 2) || "LL"
+    : "LL";
 
-  const handleAuthLogin = (user: { name: string; email: string }) => {
+  const handleAuthLogin = (user: { id?: string; name: string; email: string }) => {
     setUserProfile(user);
+    setRecipientEmail(user.email || "");
     setCurrentPath("/workspace");
     setActiveNav("Overview");
     window.history.pushState({}, "", "/workspace");
+  };
+
+  const handleLogout = async () => {
+    await logoutAccount();
+    setUserProfile(null);
+    setCurrentPath("/login");
+    window.history.pushState({}, "", "/login");
   };
 
   const handleRouteNavigate = (path: string) => {
@@ -138,6 +160,12 @@ function AppContent() {
   if (currentPath === "/") return <Landing onNavigate={handleRouteNavigate} />;
   if (currentPath === "/login") return <Auth mode="login" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
   if (currentPath === "/register") return <Auth mode="register" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
+
+  // Protected routes: require authenticated user session
+  const hasToken = Boolean(localStorage.getItem(AUTH_TOKEN_KEY));
+  if (!userProfile || !hasToken) {
+    return <Auth mode="login" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
+  }
 
   const page =
     activeNav === "AI Analyzer"
@@ -204,8 +232,17 @@ function AppContent() {
             <div className="user-avatar">{userInitials}</div>
             <div className="user-copy">
               <strong>{userProfile.name}</strong>
-              <span>{userProfile.email || "Owner"}</span>
+              <span>{userProfile.email}</span>
             </div>
+            <button
+              className="icon-button"
+              style={{ width: "30px", height: "30px" }}
+              onClick={handleLogout}
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut size={14} />
+            </button>
           </div>
         </div>
       </aside>
@@ -265,6 +302,26 @@ function AppContent() {
             <label className="upload-email-label">
               Notification email
               <input type="email" value={recipientEmail} onChange={(event) => setRecipientEmail(event.target.value)} disabled={isAnalyzing} />
+            </label>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "9px",
+                marginTop: "14px",
+                fontSize: "13px",
+                color: "#c5cbbf",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={redactPii}
+                onChange={(e) => setRedactPii(e.target.checked)}
+                disabled={isAnalyzing}
+                style={{ width: "16px", height: "16px", accentColor: "var(--lime)" }}
+              />
+              <span>Redact PII (Aadhaar, PAN, Phone, Email) before AI scan</span>
             </label>
             {uploadError && <div className="upload-error"><AlertCircle size={16} /><span>{uploadError}</span></div>}
             <div className="modal-footer">

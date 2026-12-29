@@ -182,8 +182,8 @@ export default function Reminders() {
               <Mail size={17} />
             </div>
             <div>
-              <strong>om.mehta@example.com</strong>
-              <span>Verified delivery address</span>
+              <strong>{(() => { try { return JSON.parse(localStorage.getItem("legallens_user") || "{}").email || "No email set"; } catch { return "No email set"; } })()}</strong>
+              <span>Primary delivery address</span>
             </div>
             <Check size={15} className="email-check" />
           </div>
