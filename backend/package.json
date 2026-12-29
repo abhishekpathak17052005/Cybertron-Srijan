@@ -11,7 +11,8 @@
     "test:security": "node --test tests/phase1-security.test.js",
     "test:evidence": "node --test tests/phase2-evidence.test.js",
     "test:twin": "node --test tests/phase3-digital-twin.test.js",
-    "test:all": "node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js"
+    "test:sim": "node --test tests/phase4-simulator.test.js",
+    "test:all": "node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js tests/phase4-simulator.test.js"
   },
   "keywords": [
     "legallens",

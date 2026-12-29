@@ -20,7 +20,7 @@ jobs:
           cache: "npm"
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js
+      - run: node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js tests/phase4-simulator.test.js
 
   frontend-check-and-build:
     runs-on: ubuntu-latest

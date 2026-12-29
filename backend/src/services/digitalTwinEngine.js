@@ -315,12 +315,19 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
     calculable: true,
     estimatedPenalty: triggered ? governingPenalty.value : 0,
     requiredNoticeDays: governingNotice.days,
+    noticeDaysProvided: Number(noticeDaysProvided),
     shortfallDays,
     triggered,
+    formula: triggered
+      ? `(${noticeDaysProvided}d provided < ${governingNotice.days}d required) => ${governingPenalty.raw}`
+      : `(${noticeDaysProvided}d provided >= ${governingNotice.days}d required) => ₹0`,
     basis: triggered
       ? `${shortfallDays} days short of ${governingNotice.days}-day notice (${governingNotice.clauseId}) triggers ${governingPenalty.raw} (${governingPenalty.clauseId}).`
       : `Provided ${noticeDaysProvided} days meets the ${governingNotice.days}-day notice requirement (${governingNotice.clauseId}).`,
-    sources: [governingNotice.clauseId, governingPenalty.clauseId],
+    sources: [
+      { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, rule: `${governingNotice.days}-day notice` },
+      { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, rule: `${governingPenalty.raw} penalty` },
+    ],
     hasConflicts: (digitalTwin?.conflicts || []).some(
       (c) => c.type === "NOTICE_PERIOD_CONFLICT" || c.type === "PENALTY_AMOUNT_CONFLICT"
     ),

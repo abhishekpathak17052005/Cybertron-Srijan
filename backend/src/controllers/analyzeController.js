@@ -10,7 +10,7 @@ import { runFullAuthenticityAudit } from "./authenticityController.js";
 import { registerMemoryTasks, purgeMemoryTasks } from "./taskController.js";
 import documentSessionService from "../services/documentSessionService.js";
 import { verifyClauseEvidence } from "../services/evidenceEngine.js";
-import { buildContractDigitalTwin } from "../services/digitalTwinEngine.js";
+import { buildContractDigitalTwin, simulateExitScenario } from "../services/digitalTwinEngine.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import {
   computeSha256,
@@ -436,10 +436,61 @@ export function _resetSessionCache() {
   sessionCache.clear();
 }
 
+/**
+ * POST /api/documents/:sessionId/simulate
+ * Deterministic Contract Consequence Simulator backed strictly by Digital Twin rules.
+ */
+export async function simulateDocumentScenario(req, res) {
+  const { sessionId } = req.params;
+  const userId = req.user.id;
+  const { noticeDaysProvided = 0, exitMode = "early" } = req.body || {};
+
+  const doc = documentSessionService.getSession(sessionId);
+  if (!doc) {
+    return res.status(404).json({
+      success: false,
+      error: "Session not found or expired.",
+    });
+  }
+
+  if (doc.ownerId !== userId) {
+    return res.status(403).json({
+      success: false,
+      error: "Forbidden: You do not have access to simulate scenarios on this session.",
+    });
+  }
+
+  const parsedDays = Number(noticeDaysProvided);
+  if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 365) {
+    return res.status(400).json({
+      success: false,
+      error: "noticeDaysProvided must be a number between 0 and 365.",
+    });
+  }
+
+  const safeMode = ["early", "term", "mutual"].includes(exitMode) ? exitMode : "early";
+  const twin = doc.digitalTwin || buildContractDigitalTwin(doc.clauses || [], {
+    documentType: doc.documentType,
+    documentName: doc.documentName,
+  });
+
+  const simulation = simulateExitScenario(twin, {
+    noticeDaysProvided: parsedDays,
+    exitMode: safeMode,
+  });
+
+  return res.status(200).json({
+    success: true,
+    sessionId,
+    simulation,
+  });
+}
+
 export default {
   listDocumentSessions,
   analyzeDocument,
   getDocumentSession,
   purgeDocumentSession,
+  simulateDocumentScenario,
   _resetSessionCache,
 };

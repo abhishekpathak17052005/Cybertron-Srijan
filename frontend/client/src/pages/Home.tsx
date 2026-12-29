@@ -150,33 +150,49 @@ export default function Home({ onUpload }: HomeProps) {
   }, [documentData]);
 
   const simulatorEstimate = useMemo(() => {
-    const requiredNotice = 60;
+    const twinNotice = documentData.digitalTwin?.parameters?.noticeWindows?.[0];
+    const twinPenalty = documentData.digitalTwin?.parameters?.penaltyAmounts?.[0];
+    const hasConflicts = (documentData.digitalTwin?.conflicts || []).some(
+      (c) => c.type === "NOTICE_PERIOD_CONFLICT" || c.type === "PENALTY_AMOUNT_CONFLICT"
+    );
+    const requiredNotice = twinNotice?.days ?? 60;
+    const penaltyValue = twinPenalty?.value ?? numericPenalty;
+    const penaltyLabel = twinPenalty?.raw ?? `₹${penaltyValue.toLocaleString("en-IN")}`;
+    const isTwinGrounded = Boolean(twinNotice && twinPenalty);
+
     if (exitMode === "mutual") {
-      return { cost: 0, label: "Penalty waived", detail: "Mutual written consent avoids early-exit liquidated damages." };
-    }
-    if (exitMode === "term") {
       return {
-        cost: noticeDays >= 30 ? 0 : Math.round(numericPenalty * 0.5),
-        label: noticeDays >= 30 ? "Clean end-of-term exit" : "Short notice risk",
-        detail:
-          noticeDays >= 30
-            ? "Adequate renewal/exit notice keeps your deposit protected."
-            : "Giving under 30 days notice before expiry may hold up settlement.",
+        cost: 0,
+        label: "Penalty waived",
+        detail: "Mutual written consent avoids unilateral early-exit liquidated damages.",
+        formula: "mutual_waiver => ₹0",
+        isTwinGrounded,
+        hasConflicts,
+        sources: isTwinGrounded ? [twinNotice!.clauseId, twinPenalty!.clauseId] : [],
       };
     }
     if (noticeDays >= requiredNotice) {
       return {
         cost: 0,
         label: "Notice requirement met",
-        detail: `Providing ${noticeDays} days written notice satisfies the typical 60-day window.`,
+        detail: `Providing ${noticeDays} days written notice satisfies the ${requiredNotice}-day window${twinNotice ? ` (${twinNotice.clauseId})` : " (standard assumption)"}.`,
+        formula: `(${noticeDays}d >= ${requiredNotice}d) => ₹0`,
+        isTwinGrounded,
+        hasConflicts,
+        sources: isTwinGrounded ? [twinNotice!.clauseId, twinPenalty!.clauseId] : [],
       };
     }
+    const shortfall = requiredNotice - noticeDays;
     return {
-      cost: numericPenalty,
+      cost: penaltyValue,
       label: "Early-exit penalty triggered",
-      detail: `${requiredNotice - noticeDays} days short of the 60-day notice window exposes you to contingent penalties.`,
+      detail: `${shortfall} days short of ${requiredNotice}-day notice${twinNotice ? ` (${twinNotice.clauseId})` : ""} exposes you to ${penaltyLabel}${twinPenalty ? ` (${twinPenalty.clauseId})` : ""}.`,
+      formula: `(${noticeDays}d < ${requiredNotice}d) => ${penaltyLabel}`,
+      isTwinGrounded,
+      hasConflicts,
+      sources: isTwinGrounded ? [twinNotice!.clauseId, twinPenalty!.clauseId] : [],
     };
-  }, [exitMode, noticeDays, numericPenalty]);
+  }, [exitMode, noticeDays, numericPenalty, documentData.digitalTwin]);
 
   // Calculate totals from financial ledger
   const statedTotal = useMemo(() => {
@@ -987,10 +1003,14 @@ export default function Home({ onUpload }: HomeProps) {
         <section className="panel animate-in delay-5" style={{ marginBottom: "16px" }}>
           <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap" }}>
             <div>
-              <span className="section-kicker">06B · What-if exit simulator (illustrative estimate)</span>
+              <span className="section-kicker">
+                06B · What-if exit simulator ({simulatorEstimate.isTwinGrounded ? "Digital Twin rules" : "illustrative estimate"})
+              </span>
               <h2>Test your exit cost before acting</h2>
               <p style={{ fontSize: "12.5px", color: "#9ba296", marginTop: "4px" }}>
-                Uses standard 60-day notice assumption for estimation — always verify exact terms in your document.
+                {simulatorEstimate.isTwinGrounded
+                  ? `Deterministic calculation from extracted rules (${simulatorEstimate.sources.join(", ")}).`
+                  : "Uses standard 60-day notice assumption for estimation — always verify exact terms in your document."}
               </p>
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
@@ -1060,6 +1080,14 @@ export default function Home({ onUpload }: HomeProps) {
                 ₹{simulatorEstimate.cost.toLocaleString("en-IN")}
               </strong>
               <p style={{ marginTop: "6px", fontSize: "13px", lineHeight: 1.5, color: "#dce2d5" }}>{simulatorEstimate.detail}</p>
+              <div style={{ marginTop: "8px", font: '500 11.5px "DM Mono", monospace', color: "#b7bcb2" }}>
+                Formula: {simulatorEstimate.formula}
+              </div>
+              {simulatorEstimate.hasConflicts && (
+                <div style={{ marginTop: "8px", fontSize: "12px", color: "#ffd166" }}>
+                  ⚠ Conflicting notice/penalty clauses detected in Digital Twin — verify governing term.
+                </div>
+              )}
             </div>
           </div>
         </section>

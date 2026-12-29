@@ -140,6 +140,17 @@ export async function verifyAuthenticity(file: File, sessionId?: string) {
   return response.data;
 }
 
+export async function simulateScenario(
+  sessionId: string,
+  payload: { noticeDaysProvided: number; exitMode: "early" | "term" | "mutual" }
+) {
+  const response = await apiClient.post(
+    `/api/documents/${encodeURIComponent(sessionId)}/simulate`,
+    payload
+  );
+  return response.data;
+}
+
 export async function purgeSession(sessionId: string) {
   const response = await apiClient.delete(`/api/documents/${encodeURIComponent(sessionId)}`);
   return response.data;
@@ -164,6 +175,7 @@ export default {
   toggleTask,
   getDocumentSession,
   listDocumentSessions,
+  simulateScenario,
   purgeSession,
   checkHealth,
 };

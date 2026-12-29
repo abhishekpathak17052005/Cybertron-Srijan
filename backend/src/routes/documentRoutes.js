@@ -5,6 +5,7 @@ import {
   analyzeDocument,
   getDocumentSession,
   purgeDocumentSession,
+  simulateDocumentScenario,
   listDocumentSessions,
 } from "../controllers/analyzeController.js";
 import { verifyAuthenticity } from "../controllers/authenticityController.js";
@@ -25,6 +26,9 @@ router.post("/verify-authenticity", uploadMemory.single("file"), verifyAuthentic
 
 // Fetch session data (ownership enforced)
 router.get("/:sessionId", getDocumentSession);
+
+// Deterministic Consequence Simulator (ownership enforced)
+router.post("/:sessionId/simulate", simulateDocumentScenario);
 
 // Immediate ephemeral purge kill switch (ownership enforced)
 router.delete("/:sessionId", purgeDocumentSession);
