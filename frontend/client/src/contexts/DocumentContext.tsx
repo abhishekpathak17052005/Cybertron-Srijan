@@ -89,6 +89,21 @@ export interface AuthenticityAudit {
       verified: boolean;
       details: string;
     };
+    metadata?: {
+      isPdf: boolean;
+      creator: string | null;
+      producer: string | null;
+      creationDate: string | null;
+      modDate: string | null;
+      hasDigitalSignature: boolean;
+      isEncrypted: boolean;
+      incrementalUpdates: number;
+      editorFlagged: boolean;
+      duplicateInAccount?: boolean;
+      previousSessionId?: string | null;
+      findings: string[];
+      honestNotice: string;
+    };
     semantics: {
       chronologySound: boolean;
       stampDate: string | null;

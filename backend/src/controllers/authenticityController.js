@@ -4,6 +4,8 @@ import { extractStatutoryQR } from "../services/qrScannerService.js";
 import { auditSemanticAuthenticity } from "../services/statutoryService.js";
 import { calculateAuthenticityScore } from "../utils/authenticityScorer.js";
 import { extractDocumentContent } from "../utils/ocrCleaner.js";
+import { analyzeDocumentMetadata, checkOwnerDuplicateHash } from "../services/forensicMetadataService.js";
+import { computeSha256 } from "../services/securityScannerService.js";
 import AuthenticityAudit from "../models/AuthenticityAudit.js";
 import { isConnected } from "../config/db.js";
 
@@ -45,6 +47,13 @@ export async function runFullAuthenticityAudit({
 
   // 4. Layer 3: Semantic & Chronological Coherence Engine
   const semanticResult = await auditSemanticAuthenticity(extractedText, statutoryResult);
+
+  // 4b. Layer 4 (Phase 5): PDF Metadata, Structural Integrity & Owner-Scoped Duplicate Check
+  const metadataResult = analyzeDocumentMetadata(buffer, mimetype, originalname);
+  const docHash = buffer ? computeSha256(buffer) : null;
+  const duplicateCheck = ownerId && ownerId !== "anonymous"
+    ? checkOwnerDuplicateHash(ownerId, docHash, activeSessionId)
+    : { isDuplicate: false, previousSessionId: null };
 
   // If Layer 2 optical scan missed the certificate number but Layer 3 extracted it from document text
   if (!statutoryResult.certificateNumber && semanticResult.extractedCertificateNumber) {
@@ -88,6 +97,11 @@ export async function runFullAuthenticityAudit({
       partiesMatched: semanticResult.partiesMatch?.isMatch ?? true,
       witnessesFound: semanticResult.executionHealth?.witnessCount ?? 2,
       details: semanticResult.details,
+    },
+    metadata: {
+      ...metadataResult,
+      duplicateInAccount: duplicateCheck.isDuplicate,
+      previousSessionId: duplicateCheck.previousSessionId,
     },
   };
 

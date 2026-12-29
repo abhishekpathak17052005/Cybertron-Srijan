@@ -1327,6 +1327,52 @@ export default function Home({ onUpload }: HomeProps) {
                   {documentData.authenticityAudit.auditReport?.semantics?.details || "Chronological order and witness counts verified."}
                 </div>
               </div>
+
+              {/* Layer 4: PDF Metadata & Structural Integrity (Phase 5) */}
+              {documentData.authenticityAudit.auditReport?.metadata && (
+                <div className="forensic-layer-block">
+                  <div className="layer-block-header">
+                    <div className="layer-title-wrap">
+                      <span className="layer-num-badge">LAYER 4</span>
+                      <strong style={{ fontSize: "14px", color: "var(--cream)" }}>PDF Metadata & Structural Integrity</strong>
+                    </div>
+                    <span
+                      className={`badge-status-chip ${
+                        documentData.authenticityAudit.auditReport.metadata.editorFlagged ||
+                        documentData.authenticityAudit.auditReport.metadata.duplicateInAccount
+                          ? "warn"
+                          : "pass"
+                      }`}
+                    >
+                      {documentData.authenticityAudit.auditReport.metadata.editorFlagged
+                        ? "REVIEW METADATA"
+                        : documentData.authenticityAudit.auditReport.metadata.hasDigitalSignature
+                        ? "SIG MARKER"
+                        : "CLEAN"}
+                    </span>
+                  </div>
+                  <div className="layer-stats-grid">
+                    <div className="layer-stat-cell">
+                      <span>Producer / Editor</span>
+                      <strong>{documentData.authenticityAudit.auditReport.metadata.producer || "Not specified"}</strong>
+                    </div>
+                    <div className="layer-stat-cell">
+                      <span>Incremental Saves</span>
+                      <strong>{documentData.authenticityAudit.auditReport.metadata.incrementalUpdates}</strong>
+                    </div>
+                    <div className="layer-stat-cell">
+                      <span>Digital Signature</span>
+                      <strong>{documentData.authenticityAudit.auditReport.metadata.hasDigitalSignature ? "Marker found" : "None"}</strong>
+                    </div>
+                  </div>
+                  <div className="layer-explanation">
+                    {(documentData.authenticityAudit.auditReport.metadata.findings || []).join(" · ")}
+                    <div style={{ marginTop: "6px", fontSize: "12px", color: "#9ba296" }}>
+                      {documentData.authenticityAudit.auditReport.metadata.honestNotice}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Discrepancies / Observations */}
