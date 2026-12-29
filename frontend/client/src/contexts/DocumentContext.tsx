@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import api, { analyzeDocument, queryChat, getTasks, toggleTask, createTask, purgeSession } from "../services/api";
+import api, { analyzeDocument, queryChat, getTasks, toggleTask, createTask, purgeSession, getDocumentSession } from "../services/api";
 
 export interface ClauseItem {
   id: string;
@@ -267,6 +267,7 @@ export interface DocumentContextType {
   uploadError: string | null;
   tasks: TaskItem[];
   uploadDocument: (file: File, email?: string, redactPii?: boolean, allowUnredactedImageAI?: boolean) => Promise<boolean>;
+  loadSession: (targetSessionId: string) => Promise<boolean>;
   purgeCurrentSession: () => Promise<PurgeResult>;
   verifyDocumentAuthenticity: (file: File) => Promise<AuthenticityAudit | null>;
   askCopilot: (question: string) => Promise<{
@@ -447,6 +448,26 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const loadSession = async (targetSessionId: string): Promise<boolean> => {
+    try {
+      const res = await getDocumentSession(targetSessionId);
+      if (res?.success && res?.sessionId) {
+        const loaded: DocumentData = {
+          ...emptyDocumentData,
+          ...res,
+        };
+        setDocumentData(loaded);
+        setSessionId(res.sessionId);
+        if (Array.isArray(res.tasks)) setTasks(res.tasks);
+        sessionStorage.setItem("legallens_active_doc", JSON.stringify(loaded));
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
   const purgeCurrentSession = async (): Promise<PurgeResult> => {
     const activeId = sessionId;
     if (!activeId) {
@@ -533,6 +554,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         uploadError,
         tasks,
         uploadDocument,
+        loadSession,
         verifyDocumentAuthenticity,
         purgeCurrentSession,
         askCopilot,

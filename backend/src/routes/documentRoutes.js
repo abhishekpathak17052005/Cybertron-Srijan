@@ -7,6 +7,8 @@ import {
   purgeDocumentSession,
   simulateDocumentScenario,
   compareDocuments,
+  evaluateSessionCompliance,
+  generateNegotiationDraft,
   listDocumentSessions,
 } from "../controllers/analyzeController.js";
 import { verifyAuthenticity } from "../controllers/authenticityController.js";
@@ -27,6 +29,12 @@ router.post("/verify-authenticity", uploadMemory.single("file"), verifyAuthentic
 
 // Contract Version Comparison (ownership enforced on both sessions)
 router.post("/compare", compareDocuments);
+
+// Jurisdiction-aware Compliance Evaluation (ownership enforced)
+router.post("/compliance", evaluateSessionCompliance);
+
+// Hypothetical Negotiation Draft (ownership enforced, never mutates original)
+router.post("/:sessionId/negotiate", generateNegotiationDraft);
 
 // Fetch session data (ownership enforced)
 router.get("/:sessionId", getDocumentSession);

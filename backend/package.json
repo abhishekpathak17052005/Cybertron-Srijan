@@ -17,7 +17,8 @@
     "test:compliance": "node --test tests/phase7-compliance.test.js",
     "test:phase9": "node --test tests/phase9-remediation.test.js",
     "test:phase9.1": "node --test tests/phase9-1-remediation.test.js",
-    "test:all": "node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js tests/phase4-simulator.test.js tests/phase5-forensics.test.js tests/phase6-diff.test.js tests/phase7-compliance.test.js tests/phase9-remediation.test.js tests/phase9-1-remediation.test.js"
+    "test:phase10": "node --test tests/phase10-integration.test.js",
+    "test:all": "node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js tests/phase4-simulator.test.js tests/phase5-forensics.test.js tests/phase6-diff.test.js tests/phase7-compliance.test.js tests/phase9-remediation.test.js tests/phase9-1-remediation.test.js tests/phase10-integration.test.js"
   },
   "keywords": [
     "legallens",

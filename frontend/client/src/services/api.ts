@@ -162,6 +162,36 @@ export async function purgeSession(sessionId: string) {
   return response.data;
 }
 
+export async function compareDocumentSessions(payload: {
+  sessionIdA: string;
+  sessionIdB: string;
+  userParty?: "tenant" | "landlord" | "counterparty" | "neutral";
+}) {
+  const response = await apiClient.post("/api/documents/compare", payload);
+  return response.data;
+}
+
+export async function evaluateDocumentCompliance(payload: {
+  sessionId: string;
+  documentType?: string;
+  jurisdiction: string;
+  region?: string;
+}) {
+  const response = await apiClient.post("/api/documents/compliance", payload);
+  return response.data;
+}
+
+export async function requestNegotiationDraft(
+  sessionId: string,
+  payload: { clauseId: string; role: string; customProposedText?: string }
+) {
+  const response = await apiClient.post(
+    `/api/documents/${encodeURIComponent(sessionId)}/negotiate`,
+    payload
+  );
+  return response.data;
+}
+
 export async function checkHealth() {
   const response = await apiClient.get("/api/health");
   return response.data;
@@ -183,5 +213,8 @@ export default {
   listDocumentSessions,
   simulateScenario,
   purgeSession,
+  compareDocumentSessions,
+  evaluateDocumentCompliance,
+  requestNegotiationDraft,
   checkHealth,
 };

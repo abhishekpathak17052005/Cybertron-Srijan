@@ -588,7 +588,7 @@ export async function simulateDocumentScenario(req, res) {
  */
 export async function compareDocuments(req, res) {
   const userId = req.user.id;
-  const { sessionIdA, sessionIdB } = req.body || {};
+  const { sessionIdA, sessionIdB, userParty = "neutral" } = req.body || {};
 
   if (!sessionIdA || !sessionIdB || typeof sessionIdA !== "string" || typeof sessionIdB !== "string") {
     return res.status(400).json({
@@ -621,8 +621,146 @@ export async function compareDocuments(req, res) {
     });
   }
 
-  const comparison = compareContractVersions(docA, docB);
+  const safeParty = ["tenant", "landlord", "counterparty", "neutral"].includes(userParty) ? userParty : "neutral";
+  const comparison = compareContractVersions(docA, docB, { userParty: safeParty });
   return res.status(200).json({ success: true, comparison });
+}
+
+/**
+ * POST /api/documents/compliance
+ * Jurisdiction-aware compliance evaluation for an authorized session.
+ */
+export async function evaluateSessionCompliance(req, res) {
+  const userId = req.user.id;
+  const { sessionId, documentType, jurisdiction = "IN", region = "" } = req.body || {};
+
+  if (!sessionId || typeof sessionId !== "string") {
+    return res.status(400).json({ success: false, error: "sessionId is required." });
+  }
+
+  const doc = documentSessionService.getSession(sessionId);
+  if (!doc) {
+    return res.status(404).json({ success: false, error: "Document session not found or has expired." });
+  }
+  if (doc.ownerId !== userId) {
+    return res.status(403).json({ success: false, error: "Forbidden: You do not have access to this session." });
+  }
+
+  const compliance = evaluateCompliance({
+    documentType: documentType || doc.documentType || "",
+    clauses: doc.clauses || [],
+    jurisdiction: String(jurisdiction || "IN"),
+    region: String(region || ""),
+  });
+
+  return res.status(200).json({ success: true, sessionId, compliance });
+}
+
+/**
+ * POST /api/documents/:sessionId/negotiate
+ * Generates a structured HYPOTHETICAL negotiation draft without modifying the original session.
+ */
+export async function generateNegotiationDraft(req, res) {
+  const { sessionId } = req.params;
+  const userId = req.user.id;
+  const { clauseId, role = "tenant", customProposedText = "" } = req.body || {};
+
+  if (!clauseId || typeof clauseId !== "string") {
+    return res.status(400).json({ success: false, error: "clauseId is required." });
+  }
+
+  const doc = documentSessionService.getSession(sessionId);
+  if (!doc) {
+    return res.status(404).json({ success: false, error: "Document session not found or has expired." });
+  }
+  if (doc.ownerId !== userId) {
+    return res.status(403).json({ success: false, error: "Forbidden: You do not have access to this session." });
+  }
+
+  const clauses = Array.isArray(doc.clauses) ? doc.clauses : [];
+  const target = clauses.find((c) => (c.clauseId || c.id) === clauseId);
+  if (!target) {
+    return res.status(404).json({ success: false, error: `Clause "${clauseId}" not found in this session.` });
+  }
+
+  const originalText = target.clauseText || target.text || "";
+  const safeRole = ["tenant", "employee", "client", "freelancer", "landlord", "vendor", "counterparty"].includes(role)
+    ? role
+    : "tenant";
+
+  // Build deterministic hypothetical alternative when user doesn't supply custom wording
+  let proposedText = String(customProposedText || "").trim();
+  const concernPoints = [];
+  if (!proposedText) {
+    proposedText = originalText;
+    if (/\b(90|120)\s+days?\b/i.test(originalText)) {
+      proposedText = proposedText.replace(/\b(90|120)\s+days?\b/gi, "30 days");
+      concernPoints.push("Long notice period reduces exit flexibility and increases lock-in exposure.");
+    }
+    if (/(non-?refundable|forfeit)/i.test(originalText)) {
+      proposedText = `${proposedText} Notwithstanding the foregoing, unearned deposits shall be refunded pro-rata within 30 days after deducting documented actual damages.`;
+      concernPoints.push("Unconditional forfeiture or non-refundable language exposes you to disproportionate loss.");
+    }
+    if (/(penalty|liquidated\s+damages)/i.test(originalText)) {
+      proposedText = `${proposedText} Any early-exit fee shall be capped at actual documented loss or one month's fee, whichever is lower, and waived upon providing agreed notice.`;
+      concernPoints.push("Fixed penalty terms may trigger regardless of actual loss.");
+    }
+    if (proposedText === originalText) {
+      proposedText = `${originalText} Both parties agree that this provision shall operate mutually, reasonably, and subject to written notice and documented justification.`;
+      concernPoints.push("Clause contains broad or one-sided operational language that benefits from mutual reciprocity.");
+    }
+  } else {
+    concernPoints.push("User-customized hypothetical wording evaluated against current Digital Twin rules.");
+  }
+
+  const affectedDependentClauses = Array.isArray(target.connectedClauses)
+    ? target.connectedClauses
+    : target.metadata?.connectedClauses || [];
+
+  // Rebuild hypothetical Digital Twin comparison without mutating the original session!
+  const originalTwin = doc.digitalTwin || buildContractDigitalTwin(clauses, { documentName: doc.documentName });
+  const hypotheticalClauses = clauses.map((c) =>
+    (c.clauseId || c.id) === clauseId
+      ? { ...c, clauseText: proposedText, text: proposedText }
+      : c
+  );
+  const proposedTwin = buildContractDigitalTwin(hypotheticalClauses, { documentName: `${doc.documentName} (Draft)` });
+  const impactComparison = compareContractVersions(
+    { documentName: doc.documentName, clauses, digitalTwin: originalTwin },
+    { documentName: `${doc.documentName} (Hypothetical Draft)`, clauses: hypotheticalClauses, digitalTwin: proposedTwin },
+    { userParty: safeRole === "landlord" || safeRole === "counterparty" ? safeRole : "tenant" }
+  );
+
+  return res.status(200).json({
+    success: true,
+    sessionId,
+    hypothetical: true,
+    notice: "Hypothetical negotiation draft only — the original uploaded contract has NOT been modified.",
+    draft: {
+      clauseId: target.clauseId || target.id,
+      title: target.title || clauseId,
+      role: safeRole,
+      originalText,
+      proposedText,
+      riskLevel: target.riskLevel || target.risk || "LOW",
+      concerns: concernPoints,
+      tradeOffs: {
+        forYou: "Improves reciprocity, predictability, and reduces unilateral exposure.",
+        forCounterparty: "May request a longer notice window or documented damage carve-out in exchange.",
+      },
+      affectedDependentClauses,
+      talkingPoints: [
+        `Could we align ${clauseId} around mutual notice and documented actual loss rather than a flat penalty?`,
+        "Please confirm whether any other clauses override or duplicate this provision.",
+        "Can we clarify refund/settlement timelines in writing before execution?",
+      ],
+      scenarioDelta: {
+        parameterDeltas: impactComparison.parameterDeltas,
+        originalConflicts: originalTwin.conflicts.length,
+        proposedConflicts: proposedTwin.conflicts.length,
+      },
+    },
+  });
 }
 
 export default {
@@ -632,5 +770,7 @@ export default {
   purgeDocumentSession,
   simulateDocumentScenario,
   compareDocuments,
+  evaluateSessionCompliance,
+  generateNegotiationDraft,
   _resetSessionCache,
 };

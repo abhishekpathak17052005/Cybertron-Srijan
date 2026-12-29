@@ -5,10 +5,15 @@ import {
   Bot,
   CheckCircle2,
   FileText,
+  Fingerprint,
+  FolderOpen,
+  GitCompareArrows,
   LayoutDashboard,
   Loader2,
   LogOut,
   Network,
+  PenLine,
+  Scale,
   Search,
   Settings2,
   ShieldCheck,
@@ -19,8 +24,13 @@ import AIAnalyzer from "./pages/AIAnalyzer";
 import Auth from "./pages/Auth";
 import ClauseGraph from "./pages/ClauseGraph";
 import ClauseIntelligence from "./pages/ClauseIntelligence";
+import Compliance from "./pages/Compliance";
+import ContractComparison from "./pages/ContractComparison";
+import Documents from "./pages/Documents";
+import Forensics from "./pages/Forensics";
 import Home from "./pages/Home";
 import Landing from "./pages/Landing";
+import Negotiation from "./pages/Negotiation";
 import Reminders from "./pages/Reminders";
 import Settings from "./pages/Settings";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -29,9 +39,22 @@ import { AUTH_TOKEN_KEY, AUTH_USER_KEY, clearClientSession, fetchCurrentUser, lo
 
 const navItems = [
   { label: "Overview", icon: LayoutDashboard },
+  { label: "Documents", icon: FolderOpen },
   { label: "Clause intelligence", icon: FileText },
   { label: "Clause graph", icon: Network },
+  { label: "Comparison", icon: GitCompareArrows },
+  { label: "Compliance", icon: Scale },
+  { label: "Forensics", icon: Fingerprint },
+  { label: "Negotiation", icon: PenLine },
 ];
+
+const AUTH_ENABLED = true; // Enforced by default (Phase 10 security gate)
+
+const DEFAULT_GUEST_PROFILE = {
+  id: "local_guest",
+  name: "Local User",
+  email: "guest@legallens.local",
+};
 
 function AppContent() {
   const {
@@ -42,13 +65,21 @@ function AppContent() {
     uploadError,
     tasks,
     uploadDocument,
+    loadSession,
   } = useDocument();
+
+  const [compareIds, setCompareIds] = useState<{ a: string; b: string }>({ a: "", b: "" });
 
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
   const [activeNav, setActiveNav] = useState(() => {
     const path = window.location.pathname;
+    if (path === "/documents") return "Documents";
     if (path === "/clause-intelligence") return "Clause intelligence";
     if (path === "/clause-graph") return "Clause graph";
+    if (path === "/comparison") return "Comparison";
+    if (path === "/compliance") return "Compliance";
+    if (path === "/forensics") return "Forensics";
+    if (path === "/negotiation") return "Negotiation";
     if (path === "/reminders") return "Reminders";
     if (path === "/settings") return "Settings";
     if (path === "/ai-analyzer") return "AI Analyzer";
@@ -57,6 +88,7 @@ function AppContent() {
   const [showUpload, setShowUpload] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [userProfile, setUserProfile] = useState<{ id?: string; name: string; email: string } | null>(() => {
+    if (!AUTH_ENABLED) return DEFAULT_GUEST_PROFILE;
     try {
       const token = localStorage.getItem(AUTH_TOKEN_KEY);
       const saved = localStorage.getItem(AUTH_USER_KEY);
@@ -72,8 +104,9 @@ function AppContent() {
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Verify existing auth token against backend on load
+  // Verify existing auth token against backend on load (when auth is enabled)
   useEffect(() => {
+    if (!AUTH_ENABLED) return;
     const token = localStorage.getItem(AUTH_TOKEN_KEY);
     if (!token) return;
     fetchCurrentUser()
@@ -94,8 +127,13 @@ function AppContent() {
     const handlePopState = () => {
       const path = window.location.pathname;
       setCurrentPath(path);
-      if (path === "/clause-intelligence") setActiveNav("Clause intelligence");
+      if (path === "/documents") setActiveNav("Documents");
+      else if (path === "/clause-intelligence") setActiveNav("Clause intelligence");
       else if (path === "/clause-graph") setActiveNav("Clause graph");
+      else if (path === "/comparison") setActiveNav("Comparison");
+      else if (path === "/compliance") setActiveNav("Compliance");
+      else if (path === "/forensics") setActiveNav("Forensics");
+      else if (path === "/negotiation") setActiveNav("Negotiation");
       else if (path === "/reminders") setActiveNav("Reminders");
       else if (path === "/settings") setActiveNav("Settings");
       else if (path === "/ai-analyzer") setActiveNav("AI Analyzer");
@@ -171,27 +209,51 @@ function AppContent() {
   };
 
   if (currentPath === "/") return <Landing onNavigate={handleRouteNavigate} />;
-  if (currentPath === "/login") return <Auth mode="login" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
-  if (currentPath === "/register") return <Auth mode="register" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
+  if (AUTH_ENABLED) {
+    if (currentPath === "/login") return <Auth mode="login" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
+    if (currentPath === "/register") return <Auth mode="register" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
 
-  // Protected routes: require authenticated user session
-  const hasToken = Boolean(localStorage.getItem(AUTH_TOKEN_KEY));
-  if (!userProfile || !hasToken) {
-    return <Auth mode="login" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
+    // Protected routes: require authenticated user session
+    const hasToken = Boolean(localStorage.getItem(AUTH_TOKEN_KEY));
+    if (!userProfile || !hasToken) {
+      return <Auth mode="login" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
+    }
   }
 
   const page =
     activeNav === "AI Analyzer"
       ? <AIAnalyzer />
-      : activeNav === "Clause intelligence"
-        ? <ClauseIntelligence />
-        : activeNav === "Clause graph"
-          ? <ClauseGraph />
-          : activeNav === "Reminders"
-            ? <Reminders />
-            : activeNav === "Settings"
-              ? <Settings />
-              : <Home onUpload={() => setShowUpload(true)} />;
+      : activeNav === "Documents"
+        ? (
+          <Documents
+            onUpload={() => setShowUpload(true)}
+            onOpenSession={async (sid) => {
+              const ok = await loadSession(sid);
+              if (ok) navigate("Overview");
+            }}
+            onCompareSessions={(a, b) => {
+              setCompareIds({ a, b });
+              navigate("Comparison");
+            }}
+          />
+        )
+        : activeNav === "Comparison"
+          ? <ContractComparison initialA={compareIds.a} initialB={compareIds.b} />
+          : activeNav === "Compliance"
+            ? <Compliance onUpload={() => setShowUpload(true)} />
+            : activeNav === "Forensics"
+              ? <Forensics onUpload={() => setShowUpload(true)} />
+              : activeNav === "Negotiation"
+                ? <Negotiation onUpload={() => setShowUpload(true)} />
+                : activeNav === "Clause intelligence"
+                  ? <ClauseIntelligence />
+                  : activeNav === "Clause graph"
+                    ? <ClauseGraph />
+                    : activeNav === "Reminders"
+                      ? <Reminders />
+                      : activeNav === "Settings"
+                        ? <Settings />
+                        : <Home onUpload={() => setShowUpload(true)} />;
 
   const pendingTasksCount = tasks.filter((task) => task.status !== "COMPLETED").length;
   const graphNodeCount = documentData.dag?.nodes?.length || 24;
@@ -244,18 +306,20 @@ function AppContent() {
           <div className="user-row">
             <div className="user-avatar">{userInitials}</div>
             <div className="user-copy">
-              <strong>{userProfile.name}</strong>
-              <span>{userProfile.email}</span>
+              <strong>{userProfile?.name || "Local User"}</strong>
+              <span>{userProfile?.email || "guest@legallens.local"}</span>
             </div>
-            <button
-              className="icon-button"
-              style={{ width: "30px", height: "30px" }}
-              onClick={handleLogout}
-              title="Sign out"
-              aria-label="Sign out"
-            >
-              <LogOut size={14} />
-            </button>
+            {AUTH_ENABLED && (
+              <button
+                className="icon-button"
+                style={{ width: "30px", height: "30px" }}
+                onClick={handleLogout}
+                title="Sign out"
+                aria-label="Sign out"
+              >
+                <LogOut size={14} />
+              </button>
+            )}
           </div>
         </div>
       </aside>

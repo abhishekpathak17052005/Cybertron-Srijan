@@ -116,6 +116,10 @@ export function listUserSessions(ownerId) {
         documentType: record.documentType,
         createdAt: record.createdAt,
         expiresAt: new Date(record.expiresAt).toISOString(),
+        clauseCount: Array.isArray(record.clauses) ? record.clauses.length : 0,
+        conflictCount: Array.isArray(record.digitalTwin?.conflicts) ? record.digitalTwin.conflicts.length : 0,
+        purgeIncomplete: Boolean(record.purgeIncomplete),
+        pendingFailedStores: Array.isArray(record.pendingFailedStores) ? record.pendingFailedStores : [],
       });
     }
   }
