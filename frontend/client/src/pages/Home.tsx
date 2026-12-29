@@ -134,6 +134,7 @@ export default function Home({ onUpload }: HomeProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [spokenBoundary, setSpokenBoundary] = useState<{ start: number; length: number } | null>(null);
   const [ledgerTab, setLedgerTab] = useState<"mandatory" | "contingent">("mandatory");
+  const [overviewTab, setOverviewTab] = useState<"summary" | "security" | "twin" | "graph">("summary");
   const [showForensicModal, setShowForensicModal] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [noticeDays, setNoticeDays] = useState(30);
@@ -300,9 +301,56 @@ export default function Home({ onUpload }: HomeProps) {
   };
 
   const nextTask = tasks.find((t) => t.status !== "COMPLETED") || tasks[0];
+  const hasDoc = Boolean(documentData.sessionId);
 
   return (
     <div className="dashboard-content">
+      {!hasDoc ? (
+        <section
+          className="panel animate-in"
+          style={{
+            maxWidth: "740px",
+            margin: "48px auto 0",
+            padding: "56px 40px",
+            textAlign: "center",
+            borderColor: "rgba(229, 138, 43, 0.25)",
+          }}
+        >
+          <div
+            style={{
+              width: "56px",
+              height: "56px",
+              margin: "0 auto 20px",
+              borderRadius: "14px",
+              display: "grid",
+              placeItems: "center",
+              background: "var(--lime-soft)",
+              border: "1px solid rgba(229,138,43,.32)",
+              color: "var(--lime)",
+            }}
+          >
+            <ShieldCheck size={26} />
+          </div>
+          <div className="eyebrow" style={{ justifyContent: "center" }}>
+            <span className="eyebrow-line" /> LEGALLENS 2.0 WORKSPACE
+          </div>
+          <h1 style={{ fontSize: "clamp(28px, 3vw, 38px)", marginTop: "6px" }}>
+            Analyze a document in seconds<span className="lime-dot">.</span>
+          </h1>
+          <p style={{ maxWidth: "500px", margin: "14px auto 28px", fontSize: "15px", lineHeight: 1.6, color: "#9ba296" }}>
+            Upload a contract, lease, NDA, or official PDF/image to extract verified evidence, detect conflicting clauses, simulate penalties, and inspect forensic integrity.
+          </p>
+          <button className="lime-button" style={{ padding: "13px 24px", fontSize: "14.5px" }} onClick={onUpload}>
+            <Plus size={18} /> Upload your first document
+          </button>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "18px", marginTop: "32px", fontSize: "12.5px", color: "#8c9487", fontFamily: '"DM Mono", monospace' }}>
+            <span><Check size={13} style={{ color: "var(--success)", verticalAlign: "-2px", marginRight: "5px" }} />PII redaction before AI</span>
+            <span><Check size={13} style={{ color: "var(--success)", verticalAlign: "-2px", marginRight: "5px" }} />24-hour TTL expiry</span>
+            <span><Check size={13} style={{ color: "var(--success)", verticalAlign: "-2px", marginRight: "5px" }} />Zero-disk RAM processing</span>
+          </div>
+        </section>
+      ) : (
+        <>
       <section className="hero-row animate-in">
         <div>
           <div className="eyebrow">
@@ -363,9 +411,64 @@ export default function Home({ onUpload }: HomeProps) {
           </div>
         </div>
       </section>
- 
+
+      {/* Clean Progressive-Disclosure Navigation Tabs */}
+      <div
+        role="tablist"
+        aria-label="Overview sections"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "8px",
+          marginBottom: "20px",
+          paddingBottom: "14px",
+          borderBottom: "1px solid var(--line)",
+        }}
+      >
+        {[
+          { id: "summary", label: "Summary" },
+          {
+            id: "security",
+            label: "Security & Forensics",
+            badge: documentData.securityReport?.promptInjection?.status && documentData.securityReport.promptInjection.status !== "CLEAN" ? "!" : undefined,
+          },
+          {
+            id: "twin",
+            label: "Twin & Simulator",
+            badge: documentData.digitalTwin?.stats?.conflictCount ? String(documentData.digitalTwin.stats.conflictCount) : undefined,
+          },
+          { id: "graph", label: "Graph & Radar" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            role="tab"
+            aria-selected={overviewTab === tab.id}
+            className={overviewTab === tab.id ? "lime-button" : "ghost-button"}
+            style={{ padding: "8px 15px", fontSize: "13px", borderRadius: "8px" }}
+            onClick={() => setOverviewTab(tab.id as "summary" | "security" | "twin" | "graph")}
+          >
+            {tab.label}
+            {tab.badge && (
+              <span
+                style={{
+                  marginLeft: "4px",
+                  padding: "1px 6px",
+                  borderRadius: "99px",
+                  fontSize: "11px",
+                  fontFamily: '"DM Mono", monospace',
+                  background: overviewTab === tab.id ? "rgba(12,13,12,0.22)" : "var(--coral-soft)",
+                  color: overviewTab === tab.id ? "var(--ink)" : "#ff9c92",
+                }}
+              >
+                {tab.badge}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
       {/* Document Authenticity & Forensic Audit Card */}
-      {documentData.authenticityAudit && (
+      {overviewTab === "security" && documentData.authenticityAudit && (
         <section className="authenticity-section animate-in delay-1">
           <div className="authenticity-header">
             <div className="authenticity-title-wrap">
@@ -429,7 +532,7 @@ export default function Home({ onUpload }: HomeProps) {
       )}
 
       {/* Cybersecurity & Privacy Shield Card */}
-      {documentData.securityReport && (
+      {overviewTab === "security" && documentData.securityReport && (
         <section
           className="panel animate-in delay-1"
           style={{
@@ -577,7 +680,8 @@ export default function Home({ onUpload }: HomeProps) {
         </div>
       )}
 
-      <section className="metrics-grid animate-in delay-2">
+      {overviewTab === "summary" && (
+        <section className="metrics-grid animate-in delay-2">
         <AnimatedMetric
           label="Overall exposure"
           value={(documentData.riskScorecard?.overallScore ?? 0).toString()}
@@ -617,7 +721,9 @@ export default function Home({ onUpload }: HomeProps) {
           </div>
         </article>
       </section>
+      )}
 
+      {overviewTab === "summary" && (
       <section className="main-grid animate-in delay-3">
         <div className="panel risk-panel">
           <div className="panel-heading">
@@ -733,7 +839,9 @@ export default function Home({ onUpload }: HomeProps) {
           </button>
         </div>
       </section>
+      )}
 
+      {overviewTab === "graph" && (
       <section className="lower-grid animate-in delay-4">
         <div className="panel graph-panel">
           <div className="panel-heading">
@@ -817,7 +925,9 @@ export default function Home({ onUpload }: HomeProps) {
           </button>
         </div>
       </section>
+      )}
 
+      {overviewTab === "twin" && (
       <section className="bottom-grid animate-in delay-5">
         <div className="panel ledger-panel">
           <div className="panel-heading">
@@ -909,9 +1019,10 @@ export default function Home({ onUpload }: HomeProps) {
           })}
         </div>
       </section>
+      )}
 
       {/* Contract Digital Twin & Conflict Detection Panel */}
-      {documentData.digitalTwin && (
+      {overviewTab === "twin" && documentData.digitalTwin && (
         <section className="panel animate-in delay-4" style={{ marginBottom: "16px" }}>
           <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
             <div>
@@ -999,7 +1110,7 @@ export default function Home({ onUpload }: HomeProps) {
         </section>
       )}
 
-      {numericPenalty > 0 && (
+      {overviewTab === "twin" && numericPenalty > 0 && (
         <section className="panel animate-in delay-5" style={{ marginBottom: "16px" }}>
           <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap" }}>
             <div>
@@ -1093,6 +1204,7 @@ export default function Home({ onUpload }: HomeProps) {
         </section>
       )}
 
+      {overviewTab === "summary" && (
       <section className="copilot-panel animate-in delay-6">
         <div className="copilot-intro">
           <div className="copilot-orb">
@@ -1198,6 +1310,7 @@ export default function Home({ onUpload }: HomeProps) {
           </button>
         </div>
       </section>
+      )}
 
       {/* Forensic Audit Deep Inspection Modal */}
       {showForensicModal && documentData.authenticityAudit && (
@@ -1400,6 +1513,8 @@ export default function Home({ onUpload }: HomeProps) {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

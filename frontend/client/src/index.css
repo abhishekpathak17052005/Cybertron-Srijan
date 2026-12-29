@@ -1401,7 +1401,7 @@ h2 {
 }
 .full-graph-canvas {
   position: relative;
-  height: 580px;
+  height: 490px;
   overflow: hidden;
   background-image: radial-gradient(#30352c 1px, transparent 1px);
   background-size: 24px 24px;
