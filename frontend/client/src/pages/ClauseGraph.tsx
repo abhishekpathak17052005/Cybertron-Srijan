@@ -36,7 +36,38 @@ function parsePercent(val: string | undefined, fallback: number): number {
 export default function ClauseGraph() {
   const { documentData } = useDocument();
   const rawNodes = documentData.dag?.nodes || [];
-  const edges = documentData.dag?.edges || [];
+  const rawEdges = documentData.dag?.edges || [];
+  const clauses = documentData.clauses || [];
+
+  // Derive edges from explicit DAG edges, clause.connectedClauses, or sequential inferred flow
+  const edges = useMemo(() => {
+    if (rawEdges.length > 0) return rawEdges;
+
+    const fromClauses: Array<{ source: string; target: string; relation: string; type?: "solid" | "dashed" }> = [];
+    const seen = new Set<string>();
+    for (const c of clauses) {
+      const src = c.clauseId || c.id;
+      for (const target of c.connectedClauses || []) {
+        const key = `${normId(src)}->${normId(target)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          fromClauses.push({ source: src, target, relation: "REFERENCES", type: "solid" });
+        }
+      }
+    }
+    if (fromClauses.length > 0) return fromClauses;
+
+    // If document has 2+ sections with no explicit edges, show dashed inferred document flow
+    if (rawNodes.length >= 2) {
+      return rawNodes.slice(0, -1).map((n, i) => ({
+        source: n.id,
+        target: rawNodes[i + 1].id,
+        relation: "INFERRED_FLOW",
+        type: "dashed" as const,
+      }));
+    }
+    return [];
+  }, [rawEdges, clauses, rawNodes]);
 
   const initialNodes = useMemo<PositionedNode[]>(() => {
     if (rawNodes.length === 0) {
@@ -349,9 +380,42 @@ export default function ClauseGraph() {
             <div className={`inspector-icon ${selectedNode.tone}`}>
               <GitBranch size={19} />
             </div>
-            <span className="detail-id">{selectedNode.label}</span>
+            <span className="detail-id">
+              {selectedNode.label}
+              {(() => {
+                const matched = clauses.find((c) => normId(c.clauseId || c.id) === normId(selectedNode.id));
+                return matched?.page ? ` · Page ${matched.page}` : "";
+              })()}
+            </span>
             <h2>{selectedNode.title}</h2>
-            <p>Relationship hub for contractual obligations and cross-clause dependency paths.</p>
+            <p>
+              {(() => {
+                const matched = clauses.find((c) => normId(c.clauseId || c.id) === normId(selectedNode.id));
+                if (matched?.plainLanguage) return matched.plainLanguage;
+                if (matched?.text) return matched.text.slice(0, 220);
+                return "No detailed section text extracted for this node.";
+              })()}
+            </p>
+            {(() => {
+              const matched = clauses.find((c) => normId(c.clauseId || c.id) === normId(selectedNode.id));
+              if (!matched?.text) return null;
+              return (
+                <div
+                  style={{
+                    marginTop: "12px",
+                    padding: "10px 12px",
+                    borderRadius: "6px",
+                    borderLeft: "2px solid var(--lime)",
+                    background: "rgba(255,255,255,0.025)",
+                    fontSize: "12.5px",
+                    lineHeight: 1.5,
+                    color: "#c5cbbf",
+                  }}
+                >
+                  {matched.text}
+                </div>
+              );
+            })()}
 
             <div className="inspector-stat">
               <span>CONNECTED TO</span>

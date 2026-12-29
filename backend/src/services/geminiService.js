@@ -152,12 +152,18 @@ Return a STRICT, VALID JSON object with the EXACT following structure:
   ],
   "dag": {
     "nodes": [
-      { "id": "SECTION_01", "label": "SECTION 01", "title": "Short Node Title", "risk": "LOW", "category": "Identity", "tone": "lime" }
+      { "id": "SECTION_01", "label": "SECTION 01", "title": "Short Node Title", "risk": "LOW", "category": "Identity", "tone": "lime" },
+      { "id": "SECTION_02", "label": "SECTION 02", "title": "Related Section", "risk": "LOW", "category": "Summary", "tone": "neutral" }
     ],
-    "edges": []
+    "edges": [
+      { "source": "SECTION_01", "target": "SECTION_02", "relation": "REFERENCES", "type": "solid" }
+    ]
   },
   "tasks": []
 }
+
+RELATIONSHIP GRAPH RULE:
+- Always populate "connectedClauses" and "dag.edges" with real relationships linking the extracted sections/clauses (use relations like TRIGGERS, DEPENDS_ON, REFERENCES, CONDITIONS, CONTRADICTS, OVERRIDES, EXCEPTION_TO). Never leave dag.edges empty when there are 2 or more nodes.
 
 Document Content:
 ${text ? text.slice(0, 50000) : "[Multimodal Image Provided - read all text directly from the image]"}`;
