@@ -1,15 +1,37 @@
 import React from "react";
 import { ShieldCheck, FileText, CheckCircle2, ChevronRight, AlertCircle } from "lucide-react";
 
+interface EvidenceAssessment {
+  confidence: string;
+  insufficientEvidence: boolean;
+  verifiedCount: number;
+  partialCount: number;
+  contradictedCount: number;
+  unverifiedCount: number;
+  note: string;
+}
+
+interface ClaimCheck {
+  text: string;
+  status: string;
+  supportedBySource: boolean;
+  matchedClauseId: string | null;
+  contradictions?: string[];
+}
+
 interface FormattedCopilotAnswerProps {
   answer: string;
-  citations?: Array<{ clauseId: string; page: number; snippet?: string }>;
+  citations?: Array<{ clauseId: string; page: number; snippet?: string; claimStatus?: string; evidenceStatus?: string }>;
+  evidenceAssessment?: EvidenceAssessment;
+  claims?: ClaimCheck[];
   onSelectClause?: (clauseId: string) => void;
 }
 
 export const FormattedCopilotAnswer: React.FC<FormattedCopilotAnswerProps> = ({
   answer,
   citations = [],
+  evidenceAssessment,
+  claims = [],
   onSelectClause,
 }) => {
   if (!answer) return null;
@@ -210,9 +232,82 @@ export const FormattedCopilotAnswer: React.FC<FormattedCopilotAnswerProps> = ({
     flushRecommendation();
   }
 
+  const confidence = evidenceAssessment?.confidence || "";
+  const isContradicted = confidence === "CONTRADICTED" || (evidenceAssessment?.contradictedCount ?? 0) > 0;
+  const isInsufficient = evidenceAssessment?.insufficientEvidence || confidence === "INSUFFICIENT_EVIDENCE";
+  const isMixed = confidence === "MIXED";
+
   return (
     <div className="copilot-formatted-container">
+      {evidenceAssessment && (
+        <div
+          style={{
+            marginBottom: "12px",
+            padding: "9px 12px",
+            borderRadius: "8px",
+            fontSize: "12px",
+            lineHeight: 1.45,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            border: `1px solid ${
+              isContradicted
+                ? "rgba(224,100,90,.42)"
+                : isInsufficient || isMixed
+                ? "rgba(255,209,102,.38)"
+                : "rgba(143,191,114,.35)"
+            }`,
+            background: isContradicted
+              ? "rgba(224,100,90,.1)"
+              : isInsufficient || isMixed
+              ? "rgba(255,209,102,.08)"
+              : "rgba(143,191,114,.08)",
+            color: isContradicted ? "#ff9c92" : isInsufficient || isMixed ? "#f5d78a" : "#a9e088",
+          }}
+        >
+          {isContradicted || isInsufficient || isMixed ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
+          <span>
+            <strong>{confidence.replace(/_/g, " ")}</strong> — {evidenceAssessment.note}
+          </span>
+        </div>
+      )}
       {sections}
+      {Array.isArray(claims) && claims.some((c) => c.status === "CONTRADICTED" || c.status === "UNVERIFIED") && (
+        <div
+          style={{
+            marginTop: "12px",
+            paddingTop: "10px",
+            borderTop: "1px solid rgba(255,255,255,0.08)",
+            fontSize: "11.5px",
+            color: "#b7bcb2",
+          }}
+        >
+          <strong style={{ color: "#dce2d5", display: "block", marginBottom: "6px" }}>
+            Claim-level verification notices:
+          </strong>
+          {claims
+            .filter((c) => c.status === "CONTRADICTED" || c.status === "UNVERIFIED")
+            .slice(0, 4)
+            .map((c, idx) => (
+              <div key={idx} style={{ marginBottom: "4px", display: "flex", gap: "6px", alignItems: "flex-start" }}>
+                <span
+                  style={{
+                    fontFamily: '"DM Mono", monospace',
+                    fontSize: "10px",
+                    padding: "1px 5px",
+                    borderRadius: "4px",
+                    background: c.status === "CONTRADICTED" ? "rgba(224,100,90,.18)" : "rgba(255,209,102,.15)",
+                    color: c.status === "CONTRADICTED" ? "#ff9c92" : "#f5d78a",
+                    flexShrink: 0,
+                  }}
+                >
+                  {c.status}
+                </span>
+                <span>{c.text}</span>
+              </div>
+            ))}
+        </div>
+      )}
     </div>
   );
 };

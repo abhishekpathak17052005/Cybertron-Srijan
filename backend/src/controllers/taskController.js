@@ -7,8 +7,21 @@ import { nanoid } from "nanoid";
 
 // Memory storage fallback for tasks when DB is offline
 const memoryTasks = new Map();
-// Replay protection for one-time action tokens
-const consumedActionTokens = new Set();
+// Bounded, expiring replay protection for one-time action tokens (LL-017)
+const MAX_CONSUMED_TOKENS = 1000;
+const TOKEN_REPLAY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const consumedActionTokens = new Map();
+
+function pruneConsumedTokens(now = Date.now()) {
+  for (const [k, exp] of consumedActionTokens.entries()) {
+    if (now >= exp) consumedActionTokens.delete(k);
+  }
+  while (consumedActionTokens.size >= MAX_CONSUMED_TOKENS) {
+    const oldest = consumedActionTokens.keys().next().value;
+    if (oldest) consumedActionTokens.delete(oldest);
+    else break;
+  }
+}
 
 /**
  * Register tasks created during document analysis when DB is offline
@@ -53,7 +66,8 @@ export async function handleAction(req, res) {
     }));
   }
 
-  // 2. Replay protection: prevent reuse of already-consumed "done" action tokens
+  // 2. Bounded, expiring replay protection for single-use "done" action tokens (LL-017)
+  pruneConsumedTokens();
   const tokenKey = `${taskId}:${action}:${token}`;
   if (action === "done" && consumedActionTokens.has(tokenKey)) {
     return res.status(409).send(renderActionHtml({
@@ -84,13 +98,47 @@ export async function handleAction(req, res) {
     }));
   }
 
+  // Validate reminder expiry before processing any action (LL-017)
+  if (taskDoc.expiresAt && Date.now() >= new Date(taskDoc.expiresAt).getTime()) {
+    return res.status(410).send(renderActionHtml({
+      title: "Reminder Expired",
+      message: "This reminder has passed its retention window and can no longer be updated.",
+      status: "ERROR",
+    }));
+  }
+
   if (action === "done") {
-    consumedActionTokens.add(tokenKey);
-    taskDoc.status = "COMPLETED";
+    // Atomic idempotent transition when MongoDB is connected
     if (isConnected() && taskDoc.save) {
-      await taskDoc.save();
-      await cancelTaskJobs(taskId);
+      const updated = await TaskReminder.findOneAndUpdate(
+        { _id: taskId, status: { $ne: "COMPLETED" } },
+        { $set: { status: "COMPLETED" } },
+        { new: true }
+      );
+      if (!updated) {
+        consumedActionTokens.set(tokenKey, Date.now() + TOKEN_REPLAY_TTL_MS);
+        return res.status(409).send(renderActionHtml({
+          title: "Action Already Completed",
+          message: "This obligation has already been marked completed.",
+          status: "ERROR",
+        }));
+      }
+      consumedActionTokens.set(tokenKey, Date.now() + TOKEN_REPLAY_TTL_MS);
+      await cancelTaskJobs(taskId).catch((err) => {
+        console.warn("⚠️ [Tasks] Could not confirm Agenda cancel:", err.message);
+      });
+      taskDoc = updated;
     } else {
+      if (taskDoc.status === "COMPLETED") {
+        consumedActionTokens.set(tokenKey, Date.now() + TOKEN_REPLAY_TTL_MS);
+        return res.status(409).send(renderActionHtml({
+          title: "Action Already Completed",
+          message: "This obligation has already been marked completed.",
+          status: "ERROR",
+        }));
+      }
+      consumedActionTokens.set(tokenKey, Date.now() + TOKEN_REPLAY_TTL_MS);
+      taskDoc.status = "COMPLETED";
       memoryTasks.set(taskId, taskDoc);
     }
 

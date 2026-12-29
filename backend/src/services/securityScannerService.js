@@ -87,11 +87,11 @@ export function scanAndRedactPII(text = "", { redact = true } = {}) {
   }
 
   const patterns = [
-    { key: "aadhaar", re: /\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b/g, token: "[REDACTED_AADHAAR]" },
-    { key: "pan", re: /\b[A-Z]{5}\d{4}[A-Z]\b/g, token: "[REDACTED_PAN]" },
-    { key: "email", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, token: "[REDACTED_EMAIL]" },
-    { key: "phone", re: /(?:\+91[\s-]?)?\b[6-9]\d{9}\b/g, token: "[REDACTED_PHONE]" },
-    { key: "ifsc", re: /\b[A-Z]{4}0[A-Z0-9]{6}\b/g, token: "[REDACTED_IFSC]" },
+    { key: "aadhaar", re: /(?<![A-Za-z0-9])[2-9]\d{3}[\s_-]?\d{4}[\s_-]?\d{4}(?![A-Za-z0-9])/g, token: "[REDACTED_AADHAAR]" },
+    { key: "pan", re: /(?<![A-Za-z0-9])[A-Z]{5}\d{4}[A-Z](?![A-Za-z0-9])/g, token: "[REDACTED_PAN]" },
+    { key: "email", re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, token: "[REDACTED_EMAIL]" },
+    { key: "phone", re: /(?:\+91[\s_-]?)?(?<![A-Za-z0-9])[6-9]\d{9}(?![A-Za-z0-9])/g, token: "[REDACTED_PHONE]" },
+    { key: "ifsc", re: /(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])/g, token: "[REDACTED_IFSC]" },
   ];
 
   const breakdown = { aadhaar: 0, pan: 0, email: 0, phone: 0, ifsc: 0 };

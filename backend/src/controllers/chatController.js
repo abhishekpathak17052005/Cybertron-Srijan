@@ -115,6 +115,7 @@ export async function queryChat(req, res, next) {
       res.write(
         `event: metadata\ndata: ${JSON.stringify({
           citations: verifiedCitations,
+          claims: evidenceCheck.claims || [],
           evidenceAssessment: evidenceCheck.evidenceAssessment,
           graphPath: chatResult.connectedClauses,
         })}\n\n`
@@ -128,6 +129,7 @@ export async function queryChat(req, res, next) {
       sessionId: documentContext.sessionId,
       answer: chatResult.answer,
       citations: verifiedCitations,
+      claims: evidenceCheck.claims || [],
       evidenceAssessment: evidenceCheck.evidenceAssessment,
       connectedClauses: chatResult.connectedClauses,
       graphPath,

@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import sharp from "sharp";
+import { prepareTextForExternalAI, sanitizeClausesForExternalAI } from "./aiPrivacyLayer.js";
 
 let genAI = null;
 
@@ -84,12 +85,14 @@ export async function generateWithModelCascade(client, promptPayload, generation
 /**
  * Extract structured legal intelligence report from document text or images
  */
-export async function analyzeDocument({ text, isImage, imageBuffer, mimeType, filename, pageCount }) {
+export async function analyzeDocument({ text, isImage, imageBuffer, mimeType, filename, pageCount, redactPii = true }) {
   const client = getGenAI();
+  const safeFilename = prepareTextForExternalAI(filename || "Document", { redactPii }).safeText;
+  const safeText = prepareTextForExternalAI(text || "", { redactPii }).safeText;
 
   if (!client) {
     console.warn("⚠️ [Gemini] GEMINI_API_KEY is not configured. Extracting clauses from document text.");
-    return generateFallbackAnalysis(text, filename, pageCount);
+    return generateFallbackAnalysis(safeText, safeFilename, pageCount);
   }
 
   const prompt = `You are LegalLens, an elite document intelligence and risk reasoning system.
@@ -99,7 +102,7 @@ IMPORTANT:
 - NEVER invent clauses, rent, deposits, penalties, or dates that are not present in the document.
 - If the document is a marksheet/certificate/academic record or non-financial document, extract its REAL sections (e.g., Candidate Details, Issuing Board, Roll/Seat Number, Subject-wise Marks/Grades, Total/Percentage, Result Status, Date of Issue) as "clauses", keep risk scores low/accurate, and leave financialLedger arrays empty ([]).
 
-Document Filename: ${filename || "Document"}
+Document Filename: ${safeFilename}
 Estimated Pages: ${pageCount || 1}
 
 Return a STRICT, VALID JSON object with the EXACT following structure:
@@ -166,7 +169,7 @@ RELATIONSHIP GRAPH RULE:
 - Always populate "connectedClauses" and "dag.edges" with real relationships linking the extracted sections/clauses (use relations like TRIGGERS, DEPENDS_ON, REFERENCES, CONDITIONS, CONTRADICTS, OVERRIDES, EXCEPTION_TO). Never leave dag.edges empty when there are 2 or more nodes.
 
 Document Content:
-${text ? text.slice(0, 50000) : "[Multimodal Image Provided - read all text directly from the image]"}`;
+${safeText ? safeText.slice(0, 50000) : "[Multimodal Image Provided - read all text directly from the image]"}`;
 
   let promptPayload = prompt;
   if (isImage && imageBuffer) {
@@ -246,9 +249,10 @@ export async function generateEmbedding(text) {
 /**
  * Generate embeddings for an array of clause texts
  */
-export async function generateBatchEmbeddings(clauses) {
+export async function generateBatchEmbeddings(clauses, { redactPii = true } = {}) {
+  const safeClauses = sanitizeClausesForExternalAI(clauses, { redactPii });
   const embeddings = [];
-  for (const cl of clauses) {
+  for (const cl of safeClauses) {
     const textToEmbed = `${cl.title || ""}: ${cl.clauseText || cl.plainLanguage || ""}`;
     const vec = await generateEmbedding(textToEmbed);
     embeddings.push(vec);
@@ -259,16 +263,19 @@ export async function generateBatchEmbeddings(clauses) {
 /**
  * RAG Grounded Copilot Inference
  */
-export async function generateChatAnswer({ question, retrievedClauses, graphPath, documentContext }) {
+export async function generateChatAnswer({ question, retrievedClauses, graphPath, documentContext, redactPii = true }) {
   const client = getGenAI();
 
-  const docName = documentContext?.documentName || "Uploaded Agreement";
-  const docType = documentContext?.documentType || "Contract";
-  const docExcerpt = documentContext?.textExcerpt
-    ? `\n\nFull Document Content / Excerpt:\n${documentContext.textExcerpt.slice(0, 25000)}`
+  const docName = prepareTextForExternalAI(documentContext?.documentName || "Uploaded Agreement", { redactPii }).safeText;
+  const docType = prepareTextForExternalAI(documentContext?.documentType || "Contract", { redactPii }).safeText;
+  const safeQuestion = prepareTextForExternalAI(question || "", { redactPii }).safeText;
+  const safeExcerpt = documentContext?.textExcerpt
+    ? prepareTextForExternalAI(documentContext.textExcerpt.slice(0, 25000), { redactPii }).safeText
     : "";
+  const docExcerpt = safeExcerpt ? `\n\nFull Document Content / Excerpt:\n${safeExcerpt}` : "";
 
-  const contextText = (retrievedClauses || [])
+  const safeClauses = sanitizeClausesForExternalAI(retrievedClauses || [], { redactPii });
+  const contextText = safeClauses
     .map(
       (c) =>
         `[${c.clauseId} (Page ${c.pageNumber}) - ${c.title}]\nCategory: ${c.metadata?.category || c.category || "General"}\nRisk: ${c.metadata?.riskLevel || c.risk || "LOW"}\nText: ${c.clauseText || c.text || ""}\nSummary: ${c.plainLanguage || ""}\nObligation: ${c.metadata?.obligations?.action || c.obligations?.action || ""}\nConnected: ${(c.metadata?.connectedClauses || c.connectedClauses || []).join(", ")}`
@@ -277,6 +284,7 @@ export async function generateChatAnswer({ question, retrievedClauses, graphPath
 
   const prompt = `You are LegalLens Copilot, an elite contract intelligence reasoning assistant.
 The user is asking a question specifically about their recently uploaded document: "${docName}" (${docType}).
+Question: ${safeQuestion}
 
 CRITICAL INSTRUCTIONS:
 1. STRICT DOCUMENT GROUNDING: Your answer MUST be based EXCLUSIVELY on the provided clauses and document text for "${docName}".

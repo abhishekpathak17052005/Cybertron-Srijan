@@ -319,6 +319,104 @@ export function verifyClauseEvidence(clauses = [], pages = [], { isImage = false
 }
 
 /**
+ * Decompose an AI-generated answer into individual factual claims (LL-014).
+ */
+export function decomposeAnswerClaims(answer = "") {
+  const raw = String(answer || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\[[^\]]*(?:clause|cl\.?)[^\]]*\]/gi, "");
+  const lines = raw
+    .split(/\n+/)
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+\.)\s*/, "").replace(/^\*\*|\*\*$/g, "").trim())
+    .filter((line) => line.length >= 12 && !/^[-_=]{3,}$/.test(line));
+
+  const claims = [];
+  for (const line of lines) {
+    // Split long paragraphs into sentences while preserving currency decimals / abbreviations
+    const parts = line
+      .split(/(?<=[.!?])\s+(?=[A-Z₹0-9"'])/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 12);
+    for (const part of parts) {
+      if (part.endsWith(":")) continue; // skip section headings
+      claims.push(part);
+      if (claims.length >= 25) return claims;
+    }
+  }
+  return claims;
+}
+
+/**
+ * Verify each individual factual claim against retrieved source clauses (LL-014).
+ * Never assigns VERIFIED_EXACT based solely on token overlap — requires exact normalized match.
+ */
+export function verifyAnswerClaims(answer = "", retrievedClauses = []) {
+  const claims = decomposeAnswerClaims(answer);
+  const safeClauses = Array.isArray(retrievedClauses) ? retrievedClauses : [];
+
+  return claims.map((claimText) => {
+    const normClaim = normalizeText(claimText);
+    let bestClause = null;
+    let bestOverlap = 0;
+    let exactMatch = false;
+    let contradictions = [];
+
+    for (const clause of safeClauses) {
+      const clauseText = clause.clauseText || clause.text || clause.plainLanguage || "";
+      const normClause = normalizeText(clauseText);
+      const overlap = computeTokenOverlap(claimText, `${clause.title || ""} ${clauseText}`);
+      const cContradictions = detectClaimContradictions(claimText, clauseText);
+
+      if (normClaim.length >= 12 && normClause.includes(normClaim) && cContradictions.length === 0) {
+        exactMatch = true;
+        bestClause = clause;
+        bestOverlap = 1;
+        contradictions = [];
+        break;
+      }
+
+      if (cContradictions.length > 0 && overlap >= 0.15) {
+        bestClause = clause;
+        bestOverlap = overlap;
+        contradictions = cContradictions;
+      } else if (contradictions.length === 0 && overlap > bestOverlap) {
+        bestOverlap = overlap;
+        bestClause = clause;
+      }
+    }
+
+    let status = "UNVERIFIED";
+    let supportedBySource = false;
+
+    if (contradictions.length > 0) {
+      status = "CONTRADICTED";
+      supportedBySource = false;
+    } else if (exactMatch && bestClause?.evidence?.status === "VERIFIED_EXACT") {
+      status = "VERIFIED_EXACT";
+      supportedBySource = true;
+    } else if (bestOverlap >= 0.45 && bestClause) {
+      status = bestClause.evidence?.status === "IMAGE_EXTRACTED" ? "IMAGE_EXTRACTED" : "VERIFIED_PARTIAL";
+      supportedBySource = true;
+    } else if (bestOverlap >= 0.25 && bestClause) {
+      status = "INFERRED";
+      supportedBySource = false;
+    } else {
+      status = "UNVERIFIED";
+      supportedBySource = false;
+    }
+
+    return {
+      text: claimText,
+      status,
+      supportedBySource,
+      matchedClauseId: bestClause ? bestClause.clauseId || bestClause.id || null : null,
+      supportScore: Number(bestOverlap.toFixed(2)),
+      contradictions,
+    };
+  });
+}
+
+/**
  * Independently verify whether AI copilot answer citations actually support the answer.
  * Separates clause authenticity from whether the clause supports the specific answer.
  */
@@ -334,6 +432,7 @@ export function verifyCopilotCitations(
   if (!answer.trim() || safeClauses.length === 0) {
     return {
       citations: [],
+      claims: [],
       evidenceAssessment: {
         confidence: "INSUFFICIENT_EVIDENCE",
         insufficientEvidence: true,
@@ -351,6 +450,7 @@ export function verifyCopilotCitations(
   let contradictedCount = 0;
   let unverifiedCount = 0;
 
+  const claims = verifyAnswerClaims(answer, safeClauses);
   const citations = safeClauses.map((clause) => {
     const clauseText = clause.clauseText || clause.text || clause.plainLanguage || "";
     const supportScore = computeTokenOverlap(answer, `${clause.title || ""} ${clauseText}`);
@@ -374,16 +474,19 @@ export function verifyCopilotCitations(
       evidenceStatus = "IMAGE_EXTRACTED";
     }
 
-    // Separate clause authenticity from whether it supports THIS specific answer!
+    // Separate clause authenticity from claim-level support (LL-014)
+    const normAnswer = normalizeText(answer);
+    const normClause = normalizeText(clauseText);
+    const isExactSub = normAnswer.length >= 12 && normClause.includes(normAnswer);
     const supportedBySource = contradictions.length === 0 && supportScore >= 0.25;
     let claimStatus = "UNVERIFIED";
     if (contradictions.length > 0) {
       claimStatus = "CONTRADICTED";
       contradictedCount += 1;
-    } else if (supportedBySource && evidenceStatus === "VERIFIED_EXACT") {
+    } else if (isExactSub && evidenceStatus === "VERIFIED_EXACT") {
       claimStatus = "VERIFIED_EXACT";
       verifiedCount += 1;
-    } else if (supportedBySource && (evidenceStatus === "VERIFIED_PARTIAL" || evidenceStatus === "IMAGE_EXTRACTED")) {
+    } else if (supportedBySource && (evidenceStatus === "VERIFIED_EXACT" || evidenceStatus === "VERIFIED_PARTIAL" || evidenceStatus === "IMAGE_EXTRACTED")) {
       claimStatus = evidenceStatus === "IMAGE_EXTRACTED" ? "IMAGE_EXTRACTED" : "VERIFIED_PARTIAL";
       partialCount += 1;
     } else if (supportScore >= 0.15) {
@@ -408,34 +511,48 @@ export function verifyCopilotCitations(
   });
 
   const bestSupport = Math.max(0, ...citations.map((c) => c.supportScore || 0));
-  const insufficientEvidence = contradictedCount === 0 && verifiedCount === 0 && partialCount === 0 && bestSupport < 0.25;
+  const claimVerified = claims.filter((c) => c.status === "VERIFIED_EXACT" || c.status === "VERIFIED_PARTIAL").length;
+  const claimContradicted = claims.filter((c) => c.status === "CONTRADICTED").length;
+  const claimUnverified = claims.filter((c) => c.status === "UNVERIFIED").length;
+  const insufficientEvidence = contradictedCount === 0 && claimContradicted === 0 && verifiedCount === 0 && partialCount === 0 && bestSupport < 0.25;
 
   const confidence =
-    contradictedCount > 0
+    contradictedCount > 0 || claimContradicted > 0
       ? "CONTRADICTED"
       : insufficientEvidence
       ? "INSUFFICIENT_EVIDENCE"
-      : verifiedCount >= 1 && bestSupport >= 0.25
+      : claimUnverified > 0 && claimVerified > 0
+      ? "MIXED"
+      : claimUnverified === 0 && (verifiedCount >= 1 || (partialCount >= 1 && bestSupport >= 0.4))
       ? "HIGH"
       : "MODERATE";
 
   return {
     citations,
+    claims,
     evidenceAssessment: {
       confidence,
       insufficientEvidence,
       verifiedCount,
       partialCount,
-      contradictedCount,
-      unverifiedCount,
+      contradictedCount: Math.max(contradictedCount, claimContradicted),
+      unverifiedCount: Math.max(unverifiedCount, claimUnverified),
       note:
-        contradictedCount > 0
+        contradictedCount > 0 || claimContradicted > 0
           ? "One or more claims in the answer appear to contradict the retrieved source clause(s)."
           : insufficientEvidence
           ? "Supporting evidence from the uploaded document is insufficient to independently confirm this answer."
-          : `${verifiedCount} supported, ${partialCount} partial/inferred, ${unverifiedCount} unverified citation(s).`,
+          : claimUnverified > 0 && claimVerified > 0
+          ? `Mixed support: ${claimVerified} claim(s) supported, ${claimUnverified} claim(s) unverified in source clauses.`
+          : `${verifiedCount} exact, ${partialCount} partial/inferred, ${unverifiedCount} unverified citation(s).`,
     },
   };
 }
 
-export default { verifyClauseEvidence, verifyCopilotCitations, detectClaimContradictions };
+export default {
+  verifyClauseEvidence,
+  verifyCopilotCitations,
+  verifyAnswerClaims,
+  decomposeAnswerClaims,
+  detectClaimContradictions,
+};

@@ -450,7 +450,6 @@ export async function purgeDocumentSession(req, res) {
   if (removedTasks > 0) clearedStores.push(`memoryTasks(${removedTasks})`);
   const removedHashes = deleteOwnerSessionHashes(userId, sessionId);
   if (removedHashes > 0) clearedStores.push(`hashRegistry(${removedHashes})`);
-  if (documentSessionService.deleteSession(sessionId)) clearedStores.push("documentSession");
 
   if (isConnected()) {
     try {
@@ -482,16 +481,31 @@ export async function purgeDocumentSession(req, res) {
     }
   }
 
-  // Never issue a successful purge receipt if any required deletion failed (LL-010)
+  // Never issue a successful purge receipt if any required deletion failed (LL-010, LL-011, LL-012)
   if (failedStores.length > 0) {
+    // Preserve minimal authorized retry metadata so the owner can retry incomplete deletion
+    documentSessionService.registerSession(sessionId, {
+      ownerId: userId,
+      documentName: existing.documentName || "Pending purge",
+      documentType: existing.documentType || "Pending purge",
+      rawText: "",
+      pages: [],
+      clauses: [],
+      tasks: taskIdsToCancel.map((id) => ({ _id: id })),
+      purgeIncomplete: true,
+      pendingFailedStores: failedStores,
+    });
     return res.status(207).json({
       success: false,
       partialFailure: true,
+      retryable: true,
       error: "Session purge encountered partial failures. No completed purge receipt was issued.",
       clearedStores,
       failedStores,
     });
   }
+
+  if (documentSessionService.deleteSession(sessionId)) clearedStores.push("documentSession");
 
   const receipt = generatePurgeReceipt(sessionId, clearedStores);
   console.log(`🧹 [Purge] Session ${sessionId} purged by owner (${clearedStores.join(", ") || "none"})`);
@@ -537,7 +551,19 @@ export async function simulateDocumentScenario(req, res) {
     });
   }
 
-  const safeMode = ["early", "term", "mutual"].includes(exitMode) ? exitMode : "early";
+  if (!["early", "term", "mutual"].includes(exitMode)) {
+    return res.status(400).json({
+      success: false,
+      error: "exitMode must be one of: early, term, mutual.",
+    });
+  }
+  if (explicitWaiver !== undefined && typeof explicitWaiver !== "boolean") {
+    return res.status(400).json({
+      success: false,
+      error: "explicitWaiver must be a boolean.",
+    });
+  }
+
   const twin = doc.digitalTwin || buildContractDigitalTwin(doc.clauses || [], {
     documentType: doc.documentType,
     documentName: doc.documentName,
@@ -545,8 +571,8 @@ export async function simulateDocumentScenario(req, res) {
 
   const simulation = simulateExitScenario(twin, {
     noticeDaysProvided: parsedDays,
-    exitMode: safeMode,
-    explicitWaiver: Boolean(explicitWaiver),
+    exitMode,
+    explicitWaiver: explicitWaiver === true,
   });
 
   return res.status(200).json({

@@ -57,17 +57,64 @@ export function enforceImagePrivacyGate({
 }
 
 /**
+ * Recursively sanitize metadata objects (filenames, titles, QR metadata, obligation text)
+ * so sensitive identifiers cannot leak into external AI prompts through nested properties (LL-013).
+ */
+export function sanitizeMetadataForExternalAI(value, { redactPii = true, allowKeys = null, depth = 0 } = {}) {
+  if (depth > 5) return null;
+  if (typeof value === "string") {
+    return prepareTextForExternalAI(value, { redactPii }).safeText;
+  }
+  if (typeof value === "number" || typeof value === "boolean" || value === null || value === undefined) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((item) => sanitizeMetadataForExternalAI(item, { redactPii, depth: depth + 1 }));
+  }
+  if (typeof value === "object") {
+    const out = {};
+    const keys = Array.isArray(allowKeys) ? allowKeys : Object.keys(value);
+    for (const key of keys) {
+      if (!(key in value)) continue;
+      if (["rawPayload", "buffer", "imageBuffer", "embedding", "ownerId", "email", "passwordHash"].includes(key)) {
+        continue;
+      }
+      out[key] = sanitizeMetadataForExternalAI(value[key], { redactPii, depth: depth + 1 });
+    }
+    return out;
+  }
+  return null;
+}
+
+/**
  * Sanitize an array of retrieved clause objects before passing to external LLM / embeddings.
  */
 export function sanitizeClausesForExternalAI(clauses = [], { redactPii = true } = {}) {
   return (Array.isArray(clauses) ? clauses : []).map((clause) => {
+    const titlePrep = prepareTextForExternalAI(clause.title || "", { redactPii });
     const textPrep = prepareTextForExternalAI(clause.clauseText || clause.text || "", { redactPii });
     const plainPrep = prepareTextForExternalAI(clause.plainLanguage || "", { redactPii });
+    const actionPrep = prepareTextForExternalAI(
+      clause.metadata?.obligations?.action || clause.obligations?.action || "",
+      { redactPii }
+    );
     return {
       ...clause,
+      title: titlePrep.safeText,
       clauseText: textPrep.safeText,
       text: textPrep.safeText,
       plainLanguage: plainPrep.safeText,
+      obligations: clause.obligations
+        ? { ...clause.obligations, action: actionPrep.safeText }
+        : clause.obligations,
+      metadata: clause.metadata
+        ? {
+            ...clause.metadata,
+            obligations: clause.metadata.obligations
+              ? { ...clause.metadata.obligations, action: actionPrep.safeText }
+              : clause.metadata.obligations,
+          }
+        : clause.metadata,
     };
   });
 }
@@ -76,4 +123,5 @@ export default {
   prepareTextForExternalAI,
   enforceImagePrivacyGate,
   sanitizeClausesForExternalAI,
+  sanitizeMetadataForExternalAI,
 };

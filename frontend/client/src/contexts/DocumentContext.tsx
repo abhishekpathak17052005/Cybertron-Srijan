@@ -248,7 +248,17 @@ const emptyDocumentData: DocumentData = {
   },
   tasks: [],
 };
-interface DocumentContextType {
+export interface PurgeResult {
+  success: boolean;
+  partialFailure?: boolean;
+  retryable?: boolean;
+  clearedStores?: string[];
+  failedStores?: string[];
+  receipt?: Record<string, any> | null;
+  error?: string;
+}
+
+export interface DocumentContextType {
   documentData: DocumentData;
   sessionId: string;
   isAnalyzing: boolean;
@@ -257,9 +267,29 @@ interface DocumentContextType {
   uploadError: string | null;
   tasks: TaskItem[];
   uploadDocument: (file: File, email?: string, redactPii?: boolean, allowUnredactedImageAI?: boolean) => Promise<boolean>;
-  purgeCurrentSession: () => Promise<Record<string, any> | null>;
+  purgeCurrentSession: () => Promise<PurgeResult>;
   verifyDocumentAuthenticity: (file: File) => Promise<AuthenticityAudit | null>;
-  askCopilot: (question: string) => Promise<{ answer: string; citations: any[]; connectedClauses: string[] }>;
+  askCopilot: (question: string) => Promise<{
+    answer: string;
+    citations: any[];
+    connectedClauses: string[];
+    evidenceAssessment?: {
+      confidence: string;
+      insufficientEvidence: boolean;
+      verifiedCount: number;
+      partialCount: number;
+      contradictedCount: number;
+      unverifiedCount: number;
+      note: string;
+    };
+    claims?: Array<{
+      text: string;
+      status: string;
+      supportedBySource: boolean;
+      matchedClauseId: string | null;
+      contradictions?: string[];
+    }>;
+  }>;
   toggleTaskStatus: (taskId: string) => Promise<void>;
   addNewTask: (title: string, deadline: string, clauseRef?: string) => Promise<void>;
 }
@@ -417,15 +447,46 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  const purgeCurrentSession = async (): Promise<Record<string, any> | null> => {
+  const purgeCurrentSession = async (): Promise<PurgeResult> => {
     const activeId = sessionId;
-    let receipt: Record<string, any> | null = null;
-    if (activeId) { try { const res = await purgeSession(activeId); receipt = res.receipt || null; } catch {} }
-    sessionStorage.removeItem("legallens_active_doc");
-    setDocumentData(emptyDocumentData);
-    setSessionId("");
-    setTasks([]);
-    return receipt;
+    if (!activeId) {
+      return { success: false, error: "No active session to purge." };
+    }
+    try {
+      const res = await purgeSession(activeId);
+      // Only clear local session when backend confirms complete deletion WITH a signed receipt (LL-011)
+      if (res?.success === true && res?.receipt?.signature) {
+        sessionStorage.removeItem("legallens_active_doc");
+        setDocumentData(emptyDocumentData);
+        setSessionId("");
+        setTasks([]);
+        return {
+          success: true,
+          receipt: res.receipt,
+          clearedStores: res.clearedStores || [],
+        };
+      }
+      return {
+        success: false,
+        partialFailure: Boolean(res?.partialFailure),
+        retryable: Boolean(res?.retryable),
+        clearedStores: res?.clearedStores || [],
+        failedStores: res?.failedStores || [],
+        receipt: null,
+        error: res?.error || "Purge could not be verified (missing completion receipt).",
+      };
+    } catch (err: any) {
+      const data = err?.response?.data;
+      return {
+        success: false,
+        partialFailure: Boolean(data?.partialFailure),
+        retryable: Boolean(data?.retryable ?? true),
+        clearedStores: data?.clearedStores || [],
+        failedStores: data?.failedStores || [],
+        receipt: null,
+        error: data?.error || err?.message || "Failed to reach server to purge session.",
+      };
+    }
   };
 
   const askCopilot = async (question: string) => {

@@ -121,7 +121,13 @@ function ClauseNode({
 
 export default function Home({ onUpload }: HomeProps) {
   const { documentData, tasks, toggleTaskStatus, askCopilot, purgeCurrentSession } = useDocument();
-  const [purgeConfirm, setPurgeConfirm] = useState<string | null>(null);
+  const [purgeConfirm, setPurgeConfirm] = useState<{
+    ok: boolean;
+    message: string;
+    signature?: string;
+    failedStores?: string[];
+    retryable?: boolean;
+  } | null>(null);
 
   const [activeClause, setActiveClause] = useState("CLAUSE 12");
   const [chatQuestion, setChatQuestion] = useState("");
@@ -130,6 +136,8 @@ export default function Home({ onUpload }: HomeProps) {
     answer: string;
     citations: any[];
     connectedClauses: string[];
+    evidenceAssessment?: any;
+    claims?: any[];
   } | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -559,9 +567,22 @@ export default function Home({ onUpload }: HomeProps) {
                 className="delete-button"
                 style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 13px", fontSize: "12.5px" }}
                 onClick={async () => {
-                  const receipt = await purgeCurrentSession();
-                  setPurgeConfirm(receipt?.signature?.slice(0, 12) || "purged");
-                  setTimeout(() => setPurgeConfirm(null), 5000);
+                  const res = await purgeCurrentSession();
+                  if (res.success && res.receipt?.signature) {
+                    setPurgeConfirm({
+                      ok: true,
+                      message: "Session permanently purged from RAM & cache.",
+                      signature: res.receipt.signature.slice(0, 12),
+                    });
+                    setTimeout(() => setPurgeConfirm(null), 6000);
+                  } else {
+                    setPurgeConfirm({
+                      ok: false,
+                      message: res.error || "Purge incomplete — session retained so you can retry.",
+                      failedStores: res.failedStores || [],
+                      retryable: Boolean(res.retryable),
+                    });
+                  }
                 }}
               >
                 <Trash2 size={14} /> Purge session
@@ -657,17 +678,51 @@ export default function Home({ onUpload }: HomeProps) {
           style={{
             marginBottom: "16px",
             padding: "14px 18px",
-            borderColor: "rgba(143,191,114,0.35)",
-            background: "var(--success-soft)",
-            color: "#b8ea9a",
+            borderColor: purgeConfirm.ok ? "rgba(143,191,114,0.35)" : "rgba(224,100,90,0.4)",
+            background: purgeConfirm.ok ? "var(--success-soft)" : "var(--coral-soft)",
+            color: purgeConfirm.ok ? "#b8ea9a" : "#ff9c92",
             fontSize: "13.5px",
             display: "flex",
             alignItems: "center",
-            gap: "10px",
+            justifyContent: "space-between",
+            gap: "12px",
           }}
         >
-          <CheckCircle2 size={16} />
-          <span>Session permanently purged from RAM & cache. Receipt sig: <code>{purgeConfirm}…</code></span>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            {purgeConfirm.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+            <span>
+              {purgeConfirm.message}
+              {purgeConfirm.signature && <> Receipt sig: <code>{purgeConfirm.signature}…</code></>}
+              {purgeConfirm.failedStores && purgeConfirm.failedStores.length > 0 && (
+                <> Incomplete stores: <code>{purgeConfirm.failedStores.join(", ")}</code></>
+              )}
+            </span>
+          </div>
+          {!purgeConfirm.ok && purgeConfirm.retryable && (
+            <button
+              className="secondary-button"
+              style={{ padding: "5px 10px", fontSize: "12px" }}
+              onClick={async () => {
+                const retry = await purgeCurrentSession();
+                if (retry.success && retry.receipt?.signature) {
+                  setPurgeConfirm({
+                    ok: true,
+                    message: "Session permanently purged on retry.",
+                    signature: retry.receipt.signature.slice(0, 12),
+                  });
+                } else {
+                  setPurgeConfirm({
+                    ok: false,
+                    message: retry.error || "Retry incomplete.",
+                    failedStores: retry.failedStores || [],
+                    retryable: Boolean(retry.retryable),
+                  });
+                }
+              }}
+            >
+              Retry purge
+            </button>
+          )}
         </div>
       )}
 
@@ -1244,7 +1299,11 @@ export default function Home({ onUpload }: HomeProps) {
                       <strong style={{ color: "#ffd166" }}>Conditional alternatives (hypothetical):</strong>
                       {simResult.conditionalAlternatives.map((alt: any, idx: number) => (
                         <div key={idx} style={{ marginTop: "4px" }}>
-                          • {alt.label}: ₹{Number(alt.estimatedPenalty || 0).toLocaleString("en-IN")} ({alt.formula})
+                          • {alt.label}:{" "}
+                          {typeof alt.estimatedPenalty === "number"
+                            ? `₹${alt.estimatedPenalty.toLocaleString("en-IN")}`
+                            : "Not calculable"}
+                          {alt.formula ? ` (${alt.formula})` : ""}
                         </div>
                       ))}
                     </div>
@@ -1256,19 +1315,27 @@ export default function Home({ onUpload }: HomeProps) {
                     {simResult.hypotheticalAssumption ? "Hypothetical scenario" : "Rule-grounded estimate"}
                   </span>
                   <strong style={{ display: "block", marginTop: "6px", font: '600 32px/1.1 "Space Grotesk", sans-serif', color: (simResult.estimatedPenalty ?? 0) > 0 ? "#ff9c92" : "#a9e088" }}>
-                    ₹{Number(simResult.estimatedPenalty ?? 0).toLocaleString("en-IN")}
+                    {simResult.currency === "INR" || !simResult.currency ? "₹" : `${simResult.currency} `}
+                    {Number(simResult.estimatedPenalty ?? 0).toLocaleString("en-IN")}
                   </strong>
                   <p style={{ marginTop: "6px", fontSize: "13px", lineHeight: 1.5, color: "#dce2d5" }}>
-                    {simResult.formula}
+                    {simResult.basis || simResult.formula}
                   </p>
-                  {Array.isArray(simResult.sourceClauses) && simResult.sourceClauses.length > 0 && (
-                    <div style={{ marginTop: "8px", font: '500 11.5px "DM Mono", monospace', color: "#b7bcb2" }}>
-                      Sources: {simResult.sourceClauses.join(", ")}
+                  {simResult.formula && (
+                    <div style={{ marginTop: "6px", font: '500 11.5px "DM Mono", monospace', color: "#b7bcb2" }}>
+                      Formula: {simResult.formula}
                     </div>
                   )}
-                  {Array.isArray(simResult.assumptions) && simResult.assumptions.length > 0 && (
-                    <div style={{ marginTop: "6px", fontSize: "11.5px", color: "#9ba296" }}>
-                      {simResult.assumptions.join(" · ")}
+                  {Array.isArray(simResult.sources) && simResult.sources.length > 0 && (
+                    <div style={{ marginTop: "6px", font: '500 11.5px "DM Mono", monospace', color: "#9ba296" }}>
+                      Sources:{" "}
+                      {simResult.sources
+                        .map((s: any) =>
+                          typeof s === "string"
+                            ? s
+                            : `${s.clauseId}${s.page ? ` (p.${s.page})` : ""}${s.rule ? ` · ${s.rule}` : ""}`
+                        )
+                        .join(", ")}
                     </div>
                   )}
                 </>
@@ -1313,6 +1380,8 @@ export default function Home({ onUpload }: HomeProps) {
                 <FormattedCopilotAnswer
                   answer={copilotResponse.answer}
                   citations={copilotResponse.citations}
+                  evidenceAssessment={copilotResponse.evidenceAssessment}
+                  claims={copilotResponse.claims}
                   onSelectClause={(clauseId) => {
                     const matching = (documentData.clauses || []).find(
                       (c) => c.clauseId === clauseId || c.id === clauseId || c.id === clauseId.replace("_", " ")

@@ -109,16 +109,20 @@ export async function scheduleTaskReminders(taskReminder) {
 }
 
 /**
- * Cancel pending Agenda jobs for a task
+ * Cancel pending Agenda jobs for a task (LL-012: propagate errors honestly).
+ * Returns { cancelled, schedulerUnavailable }.
  */
 export async function cancelTaskJobs(taskId) {
-  if (!agenda || !taskId) return;
-  try {
-    const numRemoved = await agenda.cancel({ "data.taskReminderId": taskId.toString() });
-    console.log(`[Agenda] Cancelled ${numRemoved} pending jobs for task ${taskId}`);
-  } catch (err) {
-    console.warn("[Agenda] Error cancelling jobs:", err.message);
+  if (!taskId) return { cancelled: 0, schedulerUnavailable: false };
+  if (!agenda) {
+    if (isConnected()) {
+      throw new Error(`Agenda scheduler unavailable; cannot confirm job cancellation for task ${taskId}.`);
+    }
+    return { cancelled: 0, schedulerUnavailable: true };
   }
+  const numRemoved = await agenda.cancel({ "data.taskReminderId": taskId.toString() });
+  console.log(`[Agenda] Cancelled ${numRemoved} pending jobs for task ${taskId}`);
+  return { cancelled: numRemoved, schedulerUnavailable: false };
 }
 
 export function getAgenda() {

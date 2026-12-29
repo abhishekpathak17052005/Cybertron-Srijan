@@ -1,6 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { extractCertificateNumberFromText } from "./qrScannerService.js";
-import { prepareTextForExternalAI } from "./aiPrivacyLayer.js";
+import { prepareTextForExternalAI, sanitizeMetadataForExternalAI } from "./aiPrivacyLayer.js";
 
 let genAI = null;
 
@@ -54,6 +54,10 @@ export async function auditSemanticAuthenticity(
   const client = getGenAI();
   const prepared = prepareTextForExternalAI(extractedDocumentText || "", { redactPii });
   const safeText = prepared.safeText;
+  const safeQrMetadata = sanitizeMetadataForExternalAI(qrMetadata || {}, {
+    redactPii,
+    allowKeys: ["qrDetected", "verificationStatus", "registryDomain", "certificateNumber", "stampAmountPaid", "details"],
+  });
 
   if (client && safeText.length > 50) {
     try {
@@ -69,7 +73,7 @@ export async function auditSemanticAuthenticity(
 Analyze the extracted document text and statutory/QR metadata with rigorous precision:
 
 STATUTORY METADATA (Layer 2):
-${JSON.stringify(qrMetadata, null, 2)}
+${JSON.stringify(safeQrMetadata, null, 2)}
 
 DOCUMENT TEXT (Preamble, Clauses, and Execution Footer):
 ${safeText.slice(0, 12000)}

@@ -281,6 +281,31 @@ export function buildContractDigitalTwin(clauses = [], metadata = {}) {
  * - Does not assume mutual agreement eliminates liability without an explicit waiver.
  */
 export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exitMode = "early", explicitWaiver = false } = {}) {
+  const parsedDays = Number(noticeDaysProvided);
+  if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 365) {
+    return {
+      calculable: false,
+      ambiguous: false,
+      estimatedPenalty: null,
+      currency: "INR",
+      reason: "noticeDaysProvided must be a finite number between 0 and 365.",
+      sources: [],
+      hasConflicts: false,
+    };
+  }
+  if (!["early", "term", "mutual"].includes(exitMode)) {
+    return {
+      calculable: false,
+      ambiguous: false,
+      estimatedPenalty: null,
+      currency: "INR",
+      reason: "exitMode must be one of: early, term, mutual.",
+      sources: [],
+      hasConflicts: false,
+    };
+  }
+  const safeWaiver = explicitWaiver === true;
+
   const notices = digitalTwin?.parameters?.noticeWindows || [];
   const penalties = digitalTwin?.parameters?.penaltyAmounts || [];
   const conflicts = digitalTwin?.conflicts || [];
@@ -288,7 +313,7 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
   const penaltyConflicts = conflicts.filter((c) => c.type === "PENALTY_AMOUNT_CONFLICT");
 
   if (exitMode === "mutual") {
-    if (explicitWaiver) {
+    if (safeWaiver) {
       return {
         calculable: true,
         ambiguous: false,
@@ -325,7 +350,7 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
       estimatedPenalty: 0,
       currency: "INR",
       requiredNoticeDays: notices[0]?.days ?? null,
-      noticeDaysProvided: Number(noticeDaysProvided),
+      noticeDaysProvided: parsedDays,
       shortfallDays: 0,
       triggered: false,
       formula: "normal_expiry => ₹0 early-exit penalty (deposit settlement subject to inspection)",
@@ -343,12 +368,16 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
     const alternatives = [];
     for (const n of distinctNotices) {
       for (const p of distinctPenalties) {
-        const shortfall = Math.max(0, n.days - Number(noticeDaysProvided));
+        const shortfall = Math.max(0, n.days - parsedDays);
         alternatives.push({
           label: `If ${n.clauseId} (${n.days}d) and ${p.clauseId} (${p.raw}) govern`,
           estimatedPenalty: shortfall > 0 ? p.value : 0,
           currency: p.currency || "INR",
           shortfallDays: shortfall,
+          formula:
+            shortfall > 0
+              ? `(${parsedDays}d < ${n.days}d) => ${p.raw}`
+              : `(${parsedDays}d >= ${n.days}d) => ₹0`,
           sources: [n.clauseId, p.clauseId],
         });
       }
@@ -387,9 +416,31 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
     };
   }
 
+  // LL-015: Reject contradicted rules for deterministic calculations
   const governingNotice = notices[0];
   const governingPenalty = penalties[0];
-  const shortfallDays = Math.max(0, governingNotice.days - Number(noticeDaysProvided));
+  if (
+    governingNotice.evidenceStatus === "CONTRADICTED" ||
+    governingPenalty.evidenceStatus === "CONTRADICTED"
+  ) {
+    return {
+      calculable: false,
+      ambiguous: false,
+      estimatedPenalty: null,
+      currency: governingPenalty.currency || "INR",
+      requiredNoticeDays: null,
+      shortfallDays: null,
+      reason: "Governing notice or penalty rule failed evidence verification (CONTRADICTED). Cannot compute a reliable deterministic penalty.",
+      sources: [
+        { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, evidenceStatus: governingNotice.evidenceStatus },
+        { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, evidenceStatus: governingPenalty.evidenceStatus },
+      ],
+      hasConflicts: false,
+      requiredInformation: ["Manually verify the exact notice period and penalty clause in the source document."],
+    };
+  }
+
+  const shortfallDays = Math.max(0, governingNotice.days - parsedDays);
   const triggered = shortfallDays > 0;
 
   return {
@@ -398,18 +449,18 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
     estimatedPenalty: triggered ? governingPenalty.value : 0,
     currency: governingPenalty.currency || "INR",
     requiredNoticeDays: governingNotice.days,
-    noticeDaysProvided: Number(noticeDaysProvided),
+    noticeDaysProvided: parsedDays,
     shortfallDays,
     triggered,
     formula: triggered
-      ? `(${noticeDaysProvided}d provided < ${governingNotice.days}d required) => ${governingPenalty.raw}`
-      : `(${noticeDaysProvided}d provided >= ${governingNotice.days}d required) => ₹0`,
+      ? `(${parsedDays}d provided < ${governingNotice.days}d required) => ${governingPenalty.raw}`
+      : `(${parsedDays}d provided >= ${governingNotice.days}d required) => ₹0`,
     basis: triggered
       ? `${shortfallDays} days short of ${governingNotice.days}-day notice (${governingNotice.clauseId}) triggers ${governingPenalty.raw} (${governingPenalty.clauseId}).`
-      : `Provided ${noticeDaysProvided} days meets the ${governingNotice.days}-day notice requirement (${governingNotice.clauseId}).`,
+      : `Provided ${parsedDays} days meets the ${governingNotice.days}-day notice requirement (${governingNotice.clauseId}).`,
     sources: [
-      { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, rule: `${governingNotice.days}-day notice` },
-      { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, rule: `${governingPenalty.raw} penalty` },
+      { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, rule: `${governingNotice.days}-day notice`, evidenceStatus: governingNotice.evidenceStatus },
+      { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, rule: `${governingPenalty.raw} penalty`, evidenceStatus: governingPenalty.evidenceStatus },
     ],
     hasConflicts: false,
   };

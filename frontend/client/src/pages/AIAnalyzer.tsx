@@ -4,8 +4,30 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDocument } from "../contexts/DocumentContext";
 
-type Citation = { clauseId?: string; page?: number | string; snippet?: string };
-type Message = { role: "user" | "assistant"; text: string; citations?: Citation[] };
+type Citation = { clauseId?: string; page?: number | string; snippet?: string; claimStatus?: string; evidenceStatus?: string };
+type EvidenceAssessment = {
+  confidence: string;
+  insufficientEvidence: boolean;
+  verifiedCount: number;
+  partialCount: number;
+  contradictedCount: number;
+  unverifiedCount: number;
+  note: string;
+};
+type ClaimCheck = {
+  text: string;
+  status: string;
+  supportedBySource: boolean;
+  matchedClauseId: string | null;
+  contradictions?: string[];
+};
+type Message = {
+  role: "user" | "assistant";
+  text: string;
+  citations?: Citation[];
+  evidenceAssessment?: EvidenceAssessment;
+  claims?: ClaimCheck[];
+};
 type Chat = { id: number; title: string; messages: Message[]; updated: string };
 
 const initialChats: Chat[] = [
@@ -95,6 +117,8 @@ export default function AIAnalyzer() {
                     role: "assistant",
                     text: res.answer || "No answer returned for this question.",
                     citations: res.citations || [],
+                    evidenceAssessment: res.evidenceAssessment,
+                    claims: res.claims || [],
                   },
                 ],
               }
@@ -241,12 +265,44 @@ export default function AIAnalyzer() {
                     <div className="ai-message-avatar">{message.role === "assistant" ? <Sparkles size={13} /> : "YOU"}</div>
                     <div>
                       <span className="ai-message-label">{message.role === "assistant" ? "LEGALLENS" : "YOU"}</span>
+                      {message.role === "assistant" && message.evidenceAssessment && (
+                        <div
+                          style={{
+                            marginBottom: "8px",
+                            padding: "6px 10px",
+                            borderRadius: "6px",
+                            fontSize: "11.5px",
+                            border: `1px solid ${
+                              message.evidenceAssessment.confidence === "CONTRADICTED"
+                                ? "rgba(224,100,90,.4)"
+                                : message.evidenceAssessment.insufficientEvidence || message.evidenceAssessment.confidence === "MIXED"
+                                ? "rgba(255,209,102,.35)"
+                                : "rgba(143,191,114,.3)"
+                            }`,
+                            background:
+                              message.evidenceAssessment.confidence === "CONTRADICTED"
+                                ? "rgba(224,100,90,.1)"
+                                : message.evidenceAssessment.insufficientEvidence || message.evidenceAssessment.confidence === "MIXED"
+                                ? "rgba(255,209,102,.08)"
+                                : "rgba(143,191,114,.08)",
+                            color:
+                              message.evidenceAssessment.confidence === "CONTRADICTED"
+                                ? "#ff9c92"
+                                : message.evidenceAssessment.insufficientEvidence || message.evidenceAssessment.confidence === "MIXED"
+                                ? "#f5d78a"
+                                : "#a9e088",
+                          }}
+                        >
+                          <strong>{message.evidenceAssessment.confidence.replace(/_/g, " ")}</strong> — {message.evidenceAssessment.note}
+                        </div>
+                      )}
                       <p>{message.text}</p>
                       {message.role === "assistant" && message.citations && message.citations.length > 0 && (
                         <div className="ai-citations">
                           {message.citations.map((c, idx) => (
-                            <span key={idx}>
+                            <span key={idx} title={c.snippet || ""}>
                               <FileText size={12} /> {(c.clauseId || "Clause").replaceAll("_", " ")} · P. {c.page ?? "?"}
+                              {c.claimStatus ? ` · ${c.claimStatus}` : ""}
                             </span>
                           ))}
                         </div>
