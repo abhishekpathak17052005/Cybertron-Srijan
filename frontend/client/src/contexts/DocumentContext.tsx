@@ -12,6 +12,14 @@ export interface ClauseItem {
   text: string;
   plainLanguage?: string;
   connectedClauses: string[];
+  evidence?: {
+    status: "VERIFIED_EXACT" | "VERIFIED_PARTIAL" | "IMAGE_EXTRACTED" | "UNVERIFIED";
+    verifiedPage: number | null;
+    pageVerified: boolean;
+    matchScore: number | null;
+    excerpt: string | null;
+    note: string;
+  } | null;
   financials?: {
     isExplicit?: boolean;
     statedAmount?: string | null;
@@ -111,6 +119,17 @@ export interface DocumentData {
   sessionId: string;
   authenticityAudit?: AuthenticityAudit;
   securityReport?: SecurityReport;
+  evidenceSummary?: {
+    totalClauses: number;
+    verifiedExact: number;
+    verifiedPartial: number;
+    imageExtracted: number;
+    unverified: number;
+    pageBoundariesVerified: boolean;
+    overallConfidence: "HIGH" | "MODERATE" | "LOW" | "INSUFFICIENT_EVIDENCE";
+  };
+  pageBoundariesVerified?: boolean;
+  extractionMethod?: string;
   summary: {
     documentType: string;
     fairnessScore: number;
@@ -301,6 +320,9 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           sessionId: res.sessionId,
           authenticityAudit: res.authenticityAudit || documentData.authenticityAudit,
           securityReport: res.securityReport,
+          evidenceSummary: res.evidenceSummary,
+          pageBoundariesVerified: res.pageBoundariesVerified,
+          extractionMethod: res.extractionMethod,
           summary: res.summary,
           riskScorecard: res.riskScorecard,
           financialLedger: res.financialLedger,
@@ -316,6 +338,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             text: c.text || "",
             plainLanguage: c.plainLanguage || "",
             connectedClauses: c.connectedClauses || [],
+            evidence: c.evidence || null,
           })),
           dag: {
             nodes: rawNodes,

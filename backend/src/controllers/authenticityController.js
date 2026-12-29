@@ -17,6 +17,7 @@ export async function runFullAuthenticityAudit({
   originalname = "",
   text = "",
   sessionId = "",
+  ownerId = "anonymous",
 }) {
   const activeSessionId = sessionId || `sess_${Date.now()}_${nanoid(8)}`;
 
@@ -92,6 +93,7 @@ export async function runFullAuthenticityAudit({
 
   const auditPayload = {
     sessionId: activeSessionId,
+    ownerId,
     fileName: originalname,
     sourceType: forensicResult.sourceType,
     score: scoreResult.score,
@@ -138,6 +140,7 @@ export async function verifyAuthenticity(req, res, next) {
       mimetype,
       originalname,
       sessionId,
+      ownerId: req.user?.id || "anonymous",
     });
 
     // Zero-Disk Memory Dereferencing

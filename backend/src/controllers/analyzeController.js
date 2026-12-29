@@ -9,6 +9,7 @@ import { isConnected } from "../config/db.js";
 import { runFullAuthenticityAudit } from "./authenticityController.js";
 import { registerMemoryTasks, purgeMemoryTasks } from "./taskController.js";
 import documentSessionService from "../services/documentSessionService.js";
+import { verifyClauseEvidence } from "../services/evidenceEngine.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import {
   computeSha256,
@@ -109,11 +110,22 @@ export async function analyzeDocument(req, res, next) {
         originalname,
         text: injectionScan.sanitizedText,
         sessionId,
+        ownerId,
       }),
     ]);
 
-    // 3. Batch generate vector embeddings for clauses
-    const clausesToEmbed = report.clauses || [];
+    // 2b. Phase 2 Evidence Proof Engine: independently verify extracted clauses against source pages
+    const { verifiedClauses, evidenceSummary } = verifyClauseEvidence(
+      report.clauses || [],
+      extraction.pages || [],
+      {
+        isImage: extraction.isImage,
+        pageBoundariesVerified: extraction.pageBoundariesVerified,
+      }
+    );
+
+    // 3. Batch generate vector embeddings for verified clauses
+    const clausesToEmbed = verifiedClauses;
     const embeddings = await geminiService.generateBatchEmbeddings(clausesToEmbed);
 
     const clausesWithEmbeddings = clausesToEmbed.map((c, i) => ({
@@ -226,6 +238,9 @@ export async function analyzeDocument(req, res, next) {
       documentType: report.documentType,
       authenticityAudit,
       securityReport,
+      evidenceSummary,
+      pageBoundariesVerified: Boolean(extraction.pageBoundariesVerified),
+      extractionMethod: extraction.extractionMethod || "unknown",
       summary: {
         documentType: report.documentType,
         fairnessScore: report.fairnessScore ?? 0,
@@ -246,6 +261,7 @@ export async function analyzeDocument(req, res, next) {
         page: c.pageNumber?.toString() || null,
         text: c.clauseText,
         plainLanguage: c.plainLanguage,
+        evidence: c.evidence || null,
         connectedClauses: c.connectedClauses || c.metadata?.connectedClauses || [],
         financials: c.financials || c.metadata?.financials,
         obligations: c.obligations || c.metadata?.obligations,
@@ -279,6 +295,11 @@ export async function analyzeDocument(req, res, next) {
       documentName: originalname,
       documentType: report.documentType,
       rawText: safeTextForLlm,
+      pages: extraction.pages || [],
+      pageBoundariesVerified: Boolean(extraction.pageBoundariesVerified),
+      extractionMethod: extraction.extractionMethod || "unknown",
+      isImage: Boolean(extraction.isImage),
+      evidenceSummary,
       summary: responsePayload.summary,
       financialLedger: responsePayload.financialLedger,
       obligations: responsePayload.obligations,

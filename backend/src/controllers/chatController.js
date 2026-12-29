@@ -2,6 +2,7 @@ import geminiService from "../services/geminiService.js";
 import vectorService from "../services/vectorService.js";
 import graphService from "../services/graphService.js";
 import documentSessionService from "../services/documentSessionService.js";
+import { verifyCopilotCitations } from "../services/evidenceEngine.js";
 
 /**
  * POST /api/chat/query
@@ -75,6 +76,19 @@ export async function queryChat(req, res, next) {
       documentContext,
     });
 
+    // 4b. Phase 2 Evidence Proof Engine: verify citations independently against source pages
+    const evidenceCheck = verifyCopilotCitations(
+      chatResult.answer || "",
+      expandedClauses,
+      documentContext.pages || [],
+      {
+        isImage: documentContext.isImage,
+        pageBoundariesVerified: documentContext.pageBoundariesVerified,
+      }
+    );
+
+    const verifiedCitations = evidenceCheck.citations.length > 0 ? evidenceCheck.citations : chatResult.citations;
+
     if (req.headers.accept === "text/event-stream") {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
@@ -88,7 +102,8 @@ export async function queryChat(req, res, next) {
 
       res.write(
         `event: metadata\ndata: ${JSON.stringify({
-          citations: chatResult.citations,
+          citations: verifiedCitations,
+          evidenceAssessment: evidenceCheck.evidenceAssessment,
           graphPath: chatResult.connectedClauses,
         })}\n\n`
       );
@@ -100,7 +115,8 @@ export async function queryChat(req, res, next) {
       success: true,
       sessionId: documentContext.sessionId,
       answer: chatResult.answer,
-      citations: chatResult.citations,
+      citations: verifiedCitations,
+      evidenceAssessment: evidenceCheck.evidenceAssessment,
       connectedClauses: chatResult.connectedClauses,
       graphPath,
     });

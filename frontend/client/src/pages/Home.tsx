@@ -510,6 +510,34 @@ export default function Home({ onUpload }: HomeProps) {
               </div>
             </div>
           </div>
+
+          {documentData.evidenceSummary && (
+            <div
+              style={{
+                marginTop: "12px",
+                padding: "11px 14px",
+                borderRadius: "8px",
+                border: "1px solid var(--line)",
+                background: "rgba(255,255,255,.02)",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+                fontSize: "12.5px",
+                color: "#c5cbbf",
+              }}
+            >
+              <span>
+                <strong style={{ color: "var(--cream)" }}>Evidence Proof ({documentData.evidenceSummary.overallConfidence}):</strong>{" "}
+                {documentData.evidenceSummary.verifiedExact} exact · {documentData.evidenceSummary.verifiedPartial} partial ·{" "}
+                {documentData.evidenceSummary.imageExtracted} image · {documentData.evidenceSummary.unverified} unverified
+              </span>
+              <span style={{ fontFamily: '"DM Mono", monospace', fontSize: "11.5px", color: documentData.evidenceSummary.pageBoundariesVerified ? "#a9e088" : "#fca858" }}>
+                {documentData.evidenceSummary.pageBoundariesVerified ? "Verified page boundaries" : "Estimated page numbers"}
+              </span>
+            </div>
+          )}
         </section>
       )}
 

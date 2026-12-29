@@ -192,7 +192,9 @@ export default function ClauseIntelligence() {
                 <span className={`risk-label-badge ${clause.risk.toLowerCase()}`}>
                   {clause.risk}
                 </span>
-                <span className="page-number">p. {clause.page}</span>
+                <span className="page-number">
+                  {clause.evidence?.pageVerified ? `p. ${clause.page}` : clause.page ? `~p. ${clause.page}` : "—"}
+                </span>
                 <ChevronRight size={15} />
               </button>
             ))}
@@ -226,10 +228,58 @@ export default function ClauseIntelligence() {
           </div>
 
           <span className="detail-id">
-            {selectedClause.id} · PAGE {selectedClause.page}
+            {selectedClause.id} ·{" "}
+            {selectedClause.evidence?.pageVerified
+              ? `VERIFIED PAGE ${selectedClause.evidence.verifiedPage ?? selectedClause.page}`
+              : selectedClause.page
+              ? `EST. PAGE ${selectedClause.page}`
+              : "PAGE UNSPECIFIED"}
           </span>
           <h2>{selectedClause.title}</h2>
           <p className="detail-quote">“{selectedClause.text}”</p>
+
+          {selectedClause.evidence && (
+            <div
+              style={{
+                marginTop: "14px",
+                padding: "12px 14px",
+                borderRadius: "8px",
+                border: `1px solid ${
+                  selectedClause.evidence.status === "VERIFIED_EXACT"
+                    ? "rgba(143,191,114,.32)"
+                    : selectedClause.evidence.status === "VERIFIED_PARTIAL" || selectedClause.evidence.status === "IMAGE_EXTRACTED"
+                    ? "rgba(229,138,43,.32)"
+                    : "rgba(224,100,90,.32)"
+                }`,
+                background: "rgba(255,255,255,.02)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ font: '500 11px "DM Mono", monospace', color: "#a6ada0", textTransform: "uppercase", letterSpacing: ".08em" }}>
+                  Evidence Proof
+                </span>
+                <span
+                  className={`badge-status-chip ${
+                    selectedClause.evidence.status === "VERIFIED_EXACT"
+                      ? "pass"
+                      : selectedClause.evidence.status === "UNVERIFIED"
+                      ? "fail"
+                      : "warn"
+                  }`}
+                >
+                  {selectedClause.evidence.status.replaceAll("_", " ")}
+                </span>
+              </div>
+              <p style={{ marginTop: "6px", fontSize: "12.5px", color: "#b5bcb0", lineHeight: 1.5 }}>
+                {selectedClause.evidence.note}
+              </p>
+              {selectedClause.evidence.excerpt && (
+                <p style={{ marginTop: "6px", fontSize: "12px", color: "#939b8e", fontStyle: "italic", borderLeft: "2px solid var(--lime)", paddingLeft: "10px" }}>
+                  “{selectedClause.evidence.excerpt}”
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="detail-score">
             <div>
