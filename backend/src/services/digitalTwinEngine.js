@@ -1,0 +1,330 @@
+/**
+ * Contract Digital Twin & Clause Conflict Detection Engine (LegalLens 2.0 Phase 3)
+ *
+ * Converts extracted clauses into a deterministic, evidence-backed computational model
+ * with executable rules, typed reasoning edges, and contradiction detection.
+ *
+ * Principles:
+ * - Zero fabricated numbers or defaults: only values extracted directly from clause text.
+ * - Every rule & conflict references its exact source clause ID, page, and evidence status.
+ */
+
+const DAY_WORD_MAP = {
+  fifteen: 15,
+  thirty: 30,
+  fortyfive: 45,
+  "forty-five": 45,
+  sixty: 60,
+  ninety: 90,
+  "one hundred twenty": 120,
+};
+
+function parseAmountNumeric(raw = "") {
+  const cleaned = String(raw).replace(/[^0-9.]/g, "");
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function extractAmounts(text = "") {
+  const results = [];
+  const rupeeRe = /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/gi;
+  let m;
+  while ((m = rupeeRe.exec(text)) !== null) {
+    const numeric = parseAmountNumeric(m[1]);
+    if (numeric !== null) {
+      results.push({ raw: `₹${m[1]}`, value: numeric, currency: "INR" });
+    }
+  }
+  return results;
+}
+
+function extractDayWindows(text = "") {
+  const results = [];
+  const numRe = /\b(\d{1,3})\s*(?:-\s*)?(?:calendar\s+|working\s+|business\s+)?days?\b/gi;
+  let m;
+  while ((m = numRe.exec(text)) !== null) {
+    const days = Number(m[1]);
+    if (days >= 1 && days <= 365) {
+      results.push({ days, matched: m[0].trim() });
+    }
+  }
+
+  const lower = text.toLowerCase();
+  for (const [word, days] of Object.entries(DAY_WORD_MAP)) {
+    const wordRe = new RegExp(`\\b${word}\\s+days?\\b`, "i");
+    if (wordRe.test(lower) && !results.some((r) => r.days === days)) {
+      results.push({ days, matched: `${word} days` });
+    }
+  }
+
+  return results;
+}
+
+function classifyClauseKind(clause) {
+  const combined = `${clause.title || ""} ${clause.category || ""} ${clause.clauseText || clause.text || ""}`.toLowerCase();
+  if (/(early\s+exit|liquidated\s+damages|penalty|forfeit|fine|breach\s+fee)/.test(combined)) return "penalty";
+  if (/(security\s+deposit|deposit\s+return|deposit\s+refund)/.test(combined)) return "deposit";
+  if (/(termination|notice\s+period|terminate|vacat|exit)/.test(combined)) return "termination_notice";
+  if (/(refund|deposit)/.test(combined)) return "deposit";
+  if (/(monthly\s+rent|rent\s+payment|license\s+fee)/.test(combined)) return "rent";
+  if (/(renewal|renew|extend|extension)/.test(combined)) return "renewal";
+  if (/(dispute|arbitration|jurisdiction|governing\s+law)/.test(combined)) return "dispute";
+  return "general";
+}
+
+function detectRelationHints(text = "") {
+  const lower = text.toLowerCase();
+  const hints = [];
+  if (/\bnotwithstanding\b|\bshall prevail over\b|\boverrides?\b|\bin supersession of\b/.test(lower)) {
+    hints.push("OVERRIDES");
+  }
+  if (/\bexcept\s+as\s+provided\b|\bsubject\s+to\b|\bunless\s+otherwise\b/.test(lower)) {
+    hints.push("EXCEPTION_TO");
+  }
+  if (/\btriggers?\b|\bshall\s+incur\b|\bresult\s+in\b|\bliab(?:le|ility)\s+to\s+pay\b/.test(lower)) {
+    hints.push("TRIGGERS");
+  }
+  return hints;
+}
+
+/**
+ * Build the Contract Digital Twin from extracted (optionally evidence-verified) clauses.
+ */
+export function buildContractDigitalTwin(clauses = [], metadata = {}) {
+  const safeClauses = Array.isArray(clauses) ? clauses : [];
+
+  const rules = [];
+  const noticeWindows = [];
+  const depositRefundWindows = [];
+  const penaltyAmounts = [];
+  const rentAmounts = [];
+  const depositAmounts = [];
+  const reasoningEdges = [];
+  const conflicts = [];
+
+  for (const clause of safeClauses) {
+    const id = clause.clauseId || clause.id || "UNKNOWN";
+    const text = clause.clauseText || clause.text || "";
+    const page = clause.evidence?.verifiedPage ?? clause.pageNumber ?? clause.page ?? null;
+    const evidenceStatus = clause.evidence?.status || "UNVERIFIED";
+    const kind = classifyClauseKind(clause);
+    const amounts = extractAmounts(text);
+    const dayWindows = extractDayWindows(text);
+    const hints = detectRelationHints(text);
+
+    rules.push({
+      id: `rule_${id}`,
+      sourceClauseId: id,
+      title: clause.title || id,
+      kind,
+      page,
+      evidenceStatus,
+      dayWindows,
+      amounts,
+      relationHints: hints,
+      excerpt: clause.evidence?.excerpt || text.slice(0, 220),
+    });
+
+    if (kind === "termination_notice" || (text.toLowerCase().includes("notice") && text.toLowerCase().includes("terminat"))) {
+      for (const dw of dayWindows) {
+        noticeWindows.push({
+          clauseId: id,
+          title: clause.title || id,
+          page,
+          days: dw.days,
+          matched: dw.matched,
+          evidenceStatus,
+          excerpt: text.slice(0, 200),
+        });
+      }
+    }
+
+    if (kind === "deposit" && /(return|refund|repay|back)/i.test(text)) {
+      for (const dw of dayWindows) {
+        depositRefundWindows.push({
+          clauseId: id,
+          title: clause.title || id,
+          page,
+          days: dw.days,
+          matched: dw.matched,
+          evidenceStatus,
+          excerpt: text.slice(0, 200),
+        });
+      }
+    }
+
+    for (const amt of amounts) {
+      const entry = { clauseId: id, title: clause.title || id, page, ...amt, evidenceStatus, excerpt: text.slice(0, 200) };
+      if (kind === "penalty") penaltyAmounts.push(entry);
+      else if (kind === "rent") rentAmounts.push(entry);
+      else if (kind === "deposit") depositAmounts.push(entry);
+    }
+
+    // Add typed reasoning edges from explicit cross-references + legal keywords
+    const connected = clause.connectedClauses || clause.metadata?.connectedClauses || [];
+    for (const target of connected) {
+      const relationType = hints[0] || (kind === "penalty" ? "TRIGGERS" : "DEPENDS_ON");
+      reasoningEdges.push({
+        source: id,
+        target,
+        relation: relationType,
+        type: relationType === "OVERRIDES" || relationType === "EXCEPTION_TO" ? "dashed" : "solid",
+      });
+    }
+  }
+
+  // Conflict Detection 1: Contradictory termination notice periods across different clauses
+  for (let i = 0; i < noticeWindows.length; i++) {
+    for (let j = i + 1; j < noticeWindows.length; j++) {
+      const a = noticeWindows[i];
+      const b = noticeWindows[j];
+      if (a.clauseId !== b.clauseId && a.days !== b.days) {
+        conflicts.push({
+          id: `conflict_notice_${a.clauseId}_${b.clauseId}`,
+          type: "NOTICE_PERIOD_CONFLICT",
+          relation: "CONTRADICTS",
+          severity: "HIGH",
+          clauseA: { id: a.clauseId, title: a.title, page: a.page, value: `${a.days} days`, excerpt: a.excerpt },
+          clauseB: { id: b.clauseId, title: b.title, page: b.page, value: `${b.days} days`, excerpt: b.excerpt },
+          delta: `${Math.abs(a.days - b.days)} days difference`,
+          finding: `${a.clauseId} specifies a ${a.days}-day notice period while ${b.clauseId} specifies ${b.days} days. Confirm which provision governs or whether one is an exception.`,
+        });
+        reasoningEdges.push({
+          source: a.clauseId,
+          target: b.clauseId,
+          relation: "CONTRADICTS",
+          type: "dashed",
+        });
+      }
+    }
+  }
+
+  // Conflict Detection 2: Contradictory penalty amounts across different clauses
+  for (let i = 0; i < penaltyAmounts.length; i++) {
+    for (let j = i + 1; j < penaltyAmounts.length; j++) {
+      const a = penaltyAmounts[i];
+      const b = penaltyAmounts[j];
+      if (a.clauseId !== b.clauseId && a.value !== b.value) {
+        conflicts.push({
+          id: `conflict_penalty_${a.clauseId}_${b.clauseId}`,
+          type: "PENALTY_AMOUNT_CONFLICT",
+          relation: "CONTRADICTS",
+          severity: "HIGH",
+          clauseA: { id: a.clauseId, title: a.title, page: a.page, value: a.raw, excerpt: a.excerpt },
+          clauseB: { id: b.clauseId, title: b.title, page: b.page, value: b.raw, excerpt: b.excerpt },
+          delta: `₹${Math.abs(a.value - b.value).toLocaleString("en-IN")} difference`,
+          finding: `${a.clauseId} states a penalty of ${a.raw} while ${b.clauseId} states ${b.raw}. Clarify whether penalties stack or conflict.`,
+        });
+        reasoningEdges.push({
+          source: a.clauseId,
+          target: b.clauseId,
+          relation: "CONTRADICTS",
+          type: "dashed",
+        });
+      }
+    }
+  }
+
+  // Conflict Detection 3: Contradictory deposit return timelines across different clauses
+  for (let i = 0; i < depositRefundWindows.length; i++) {
+    for (let j = i + 1; j < depositRefundWindows.length; j++) {
+      const a = depositRefundWindows[i];
+      const b = depositRefundWindows[j];
+      if (a.clauseId !== b.clauseId && a.days !== b.days) {
+        conflicts.push({
+          id: `conflict_deposit_${a.clauseId}_${b.clauseId}`,
+          type: "DEPOSIT_TIMELINE_CONFLICT",
+          relation: "CONTRADICTS",
+          severity: "MEDIUM",
+          clauseA: { id: a.clauseId, title: a.title, page: a.page, value: `${a.days} days`, excerpt: a.excerpt },
+          clauseB: { id: b.clauseId, title: b.title, page: b.page, value: `${b.days} days`, excerpt: b.excerpt },
+          delta: `${Math.abs(a.days - b.days)} days difference`,
+          finding: `${a.clauseId} states a ${a.days}-day deposit return period while ${b.clauseId} states ${b.days} days.`,
+        });
+        reasoningEdges.push({
+          source: a.clauseId,
+          target: b.clauseId,
+          relation: "CONTRADICTS",
+          type: "dashed",
+        });
+      }
+    }
+  }
+
+  return {
+    version: "1.0",
+    documentType: metadata.documentType || "Document",
+    documentName: metadata.documentName || "Document",
+    rules,
+    parameters: {
+      noticeWindows,
+      depositRefundWindows,
+      penaltyAmounts,
+      rentAmounts,
+      depositAmounts,
+    },
+    conflicts,
+    reasoningEdges,
+    stats: {
+      totalRules: rules.length,
+      noticeWindowCount: noticeWindows.length,
+      monetaryTermsCount: penaltyAmounts.length + rentAmounts.length + depositAmounts.length,
+      conflictCount: conflicts.length,
+    },
+  };
+}
+
+/**
+ * Deterministic Consequence Simulation strictly from Digital Twin rules.
+ * Returns calculable: false when required contractual values are missing (no guessing).
+ */
+export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exitMode = "early" } = {}) {
+  const notices = digitalTwin?.parameters?.noticeWindows || [];
+  const penalties = digitalTwin?.parameters?.penaltyAmounts || [];
+
+  if (exitMode === "mutual") {
+    return {
+      calculable: true,
+      estimatedPenalty: 0,
+      requiredNoticeDays: notices[0]?.days ?? null,
+      shortfallDays: 0,
+      basis: "Mutual written waiver eliminates unilateral early-exit penalty.",
+      sources: [],
+      hasConflicts: (digitalTwin?.conflicts?.length || 0) > 0,
+    };
+  }
+
+  if (notices.length === 0 || penalties.length === 0) {
+    return {
+      calculable: false,
+      estimatedPenalty: null,
+      requiredNoticeDays: notices[0]?.days ?? null,
+      shortfallDays: null,
+      reason: "Insufficient explicit notice-period or penalty rules extracted from this document to compute a deterministic outcome.",
+      sources: [...notices, ...penalties].map((p) => p.clauseId),
+      hasConflicts: (digitalTwin?.conflicts?.length || 0) > 0,
+    };
+  }
+
+  const governingNotice = notices[0];
+  const governingPenalty = penalties[0];
+  const shortfallDays = Math.max(0, governingNotice.days - Number(noticeDaysProvided));
+  const triggered = shortfallDays > 0;
+
+  return {
+    calculable: true,
+    estimatedPenalty: triggered ? governingPenalty.value : 0,
+    requiredNoticeDays: governingNotice.days,
+    shortfallDays,
+    triggered,
+    basis: triggered
+      ? `${shortfallDays} days short of ${governingNotice.days}-day notice (${governingNotice.clauseId}) triggers ${governingPenalty.raw} (${governingPenalty.clauseId}).`
+      : `Provided ${noticeDaysProvided} days meets the ${governingNotice.days}-day notice requirement (${governingNotice.clauseId}).`,
+    sources: [governingNotice.clauseId, governingPenalty.clauseId],
+    hasConflicts: (digitalTwin?.conflicts || []).some(
+      (c) => c.type === "NOTICE_PERIOD_CONFLICT" || c.type === "PENALTY_AMOUNT_CONFLICT"
+    ),
+  };
+}
+
+export default { buildContractDigitalTwin, simulateExitScenario };

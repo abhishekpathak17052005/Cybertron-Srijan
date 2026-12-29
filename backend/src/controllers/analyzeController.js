@@ -10,6 +10,7 @@ import { runFullAuthenticityAudit } from "./authenticityController.js";
 import { registerMemoryTasks, purgeMemoryTasks } from "./taskController.js";
 import documentSessionService from "../services/documentSessionService.js";
 import { verifyClauseEvidence } from "../services/evidenceEngine.js";
+import { buildContractDigitalTwin } from "../services/digitalTwinEngine.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import {
   computeSha256,
@@ -123,6 +124,28 @@ export async function analyzeDocument(req, res, next) {
         pageBoundariesVerified: extraction.pageBoundariesVerified,
       }
     );
+
+    // 2c. Phase 3 Contract Digital Twin & Conflict Detection Engine
+    const digitalTwin = buildContractDigitalTwin(verifiedClauses, {
+      documentType: report.documentType,
+      documentName: originalname,
+    });
+
+    // Merge typed conflict/override reasoning edges into DAG
+    const baseEdges = Array.isArray(report.dag?.edges) ? report.dag.edges : [];
+    const seenEdge = new Set(baseEdges.map((e) => `${e.source}->${e.target}:${e.relation}`));
+    const mergedEdges = [...baseEdges];
+    for (const rEdge of digitalTwin.reasoningEdges) {
+      const key = `${rEdge.source}->${rEdge.target}:${rEdge.relation}`;
+      if (!seenEdge.has(key) && (rEdge.relation === "CONTRADICTS" || rEdge.relation === "OVERRIDES" || rEdge.relation === "EXCEPTION_TO")) {
+        seenEdge.add(key);
+        mergedEdges.push(rEdge);
+      }
+    }
+    const enrichedDag = {
+      nodes: Array.isArray(report.dag?.nodes) ? report.dag.nodes : [],
+      edges: mergedEdges,
+    };
 
     // 3. Batch generate vector embeddings for verified clauses
     const clausesToEmbed = verifiedClauses;
@@ -239,6 +262,7 @@ export async function analyzeDocument(req, res, next) {
       authenticityAudit,
       securityReport,
       evidenceSummary,
+      digitalTwin,
       pageBoundariesVerified: Boolean(extraction.pageBoundariesVerified),
       extractionMethod: extraction.extractionMethod || "unknown",
       summary: {
@@ -266,7 +290,7 @@ export async function analyzeDocument(req, res, next) {
         financials: c.financials || c.metadata?.financials,
         obligations: c.obligations || c.metadata?.obligations,
       })),
-      dag: report.dag || { nodes: [], edges: [] },
+      dag: enrichedDag,
       tasks: savedTasks.map((st) => ({
         id: st._id.toString(),
         title: st.task.title,
@@ -300,6 +324,7 @@ export async function analyzeDocument(req, res, next) {
       extractionMethod: extraction.extractionMethod || "unknown",
       isImage: Boolean(extraction.isImage),
       evidenceSummary,
+      digitalTwin,
       summary: responsePayload.summary,
       financialLedger: responsePayload.financialLedger,
       obligations: responsePayload.obligations,

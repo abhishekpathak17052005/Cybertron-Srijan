@@ -128,6 +128,15 @@ export interface DocumentData {
     pageBoundariesVerified: boolean;
     overallConfidence: "HIGH" | "MODERATE" | "LOW" | "INSUFFICIENT_EVIDENCE";
   };
+  digitalTwin?: {
+    stats: { totalRules: number; noticeWindowCount: number; monetaryTermsCount: number; conflictCount: number };
+    conflicts: Array<{
+      id: string; type: string; relation: string; severity: string; delta: string; finding: string;
+      clauseA: { id: string; title: string; page: number | string | null; value: string; excerpt: string };
+      clauseB: { id: string; title: string; page: number | string | null; value: string; excerpt: string };
+    }>;
+    parameters: { noticeWindows: Array<{ clauseId: string; days: number }>; penaltyAmounts: Array<{ clauseId: string; raw: string; value: number }> };
+  };
   pageBoundariesVerified?: boolean;
   extractionMethod?: string;
   summary: {
@@ -321,6 +330,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           authenticityAudit: res.authenticityAudit || documentData.authenticityAudit,
           securityReport: res.securityReport,
           evidenceSummary: res.evidenceSummary,
+          digitalTwin: res.digitalTwin,
           pageBoundariesVerified: res.pageBoundariesVerified,
           extractionMethod: res.extractionMethod,
           summary: res.summary,

@@ -63,6 +63,7 @@ export function registerSession(sessionId, sessionData, { ttlMs = DEFAULT_TTL_MS
     extractionMethod: sessionData.extractionMethod || "unknown",
     isImage: Boolean(sessionData.isImage),
     evidenceSummary: sessionData.evidenceSummary || null,
+    digitalTwin: sessionData.digitalTwin || null,
     summary: sessionData.summary || {},
     financialLedger: sessionData.financialLedger || { fixedCommitments: [], contingentLiabilities: [] },
     obligations: sessionData.obligations || { user: [], counterparty: [] },

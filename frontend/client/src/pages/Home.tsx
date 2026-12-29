@@ -894,6 +894,95 @@ export default function Home({ onUpload }: HomeProps) {
         </div>
       </section>
 
+      {/* Contract Digital Twin & Conflict Detection Panel */}
+      {documentData.digitalTwin && (
+        <section className="panel animate-in delay-4" style={{ marginBottom: "16px" }}>
+          <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
+            <div>
+              <span className="section-kicker">Contract digital twin · conflict engine</span>
+              <h2>Executable rules & contradictions</h2>
+            </div>
+            <span
+              className={`badge-status-chip ${documentData.digitalTwin.stats.conflictCount > 0 ? "fail" : "pass"}`}
+            >
+              {documentData.digitalTwin.stats.conflictCount} conflict{documentData.digitalTwin.stats.conflictCount === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          <div className="authenticity-badges-grid" style={{ marginTop: "14px" }}>
+            <div className="badge-card pass">
+              <div className="badge-card-top">
+                <span className="badge-label">Executable Rules</span>
+              </div>
+              <div className="badge-details" style={{ fontSize: "18px", fontWeight: 600, color: "var(--cream)" }}>
+                {documentData.digitalTwin.stats.totalRules}
+              </div>
+            </div>
+            <div className="badge-card pass">
+              <div className="badge-card-top">
+                <span className="badge-label">Notice Windows</span>
+              </div>
+              <div className="badge-details" style={{ fontSize: "18px", fontWeight: 600, color: "var(--cream)" }}>
+                {documentData.digitalTwin.stats.noticeWindowCount}
+              </div>
+            </div>
+            <div className="badge-card pass">
+              <div className="badge-card-top">
+                <span className="badge-label">Monetary Terms</span>
+              </div>
+              <div className="badge-details" style={{ fontSize: "18px", fontWeight: 600, color: "var(--cream)" }}>
+                {documentData.digitalTwin.stats.monetaryTermsCount}
+              </div>
+            </div>
+            <div className={`badge-card ${documentData.digitalTwin.stats.conflictCount > 0 ? "fail" : "pass"}`}>
+              <div className="badge-card-top">
+                <span className="badge-label">Contradictions</span>
+              </div>
+              <div
+                className="badge-details"
+                style={{
+                  fontSize: "18px",
+                  fontWeight: 600,
+                  color: documentData.digitalTwin.stats.conflictCount > 0 ? "#ff9c92" : "#a9e088",
+                }}
+              >
+                {documentData.digitalTwin.stats.conflictCount}
+              </div>
+            </div>
+          </div>
+
+          {documentData.digitalTwin.conflicts.length > 0 ? (
+            <div style={{ display: "grid", gap: "10px", marginTop: "14px" }}>
+              {documentData.digitalTwin.conflicts.map((conflict) => (
+                <div
+                  key={conflict.id}
+                  style={{
+                    padding: "14px 16px",
+                    borderRadius: "8px",
+                    border: "1px solid rgba(224,100,90,.35)",
+                    background: "rgba(224,100,90,.06)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                    <strong style={{ fontSize: "13.5px", color: "#ff9c92" }}>
+                      {conflict.clauseA.id} ({conflict.clauseA.value}) ↔ CONTRADICTS ↔ {conflict.clauseB.id} ({conflict.clauseB.value})
+                    </strong>
+                    <span className="badge-status-chip fail">{conflict.delta}</span>
+                  </div>
+                  <p style={{ marginTop: "6px", fontSize: "13px", lineHeight: 1.5, color: "#dce2d5" }}>
+                    {conflict.finding}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p style={{ marginTop: "12px", fontSize: "13px", color: "#9ba296" }}>
+              No contradictory notice periods, penalty amounts, or deposit refund timelines detected across extracted rules.
+            </p>
+          )}
+        </section>
+      )}
+
       {numericPenalty > 0 && (
         <section className="panel animate-in delay-5" style={{ marginBottom: "16px" }}>
           <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap" }}>

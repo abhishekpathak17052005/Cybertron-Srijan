@@ -10,7 +10,8 @@
     "test": "node test-api.js",
     "test:security": "node --test tests/phase1-security.test.js",
     "test:evidence": "node --test tests/phase2-evidence.test.js",
-    "test:all": "node --test tests/phase1-security.test.js tests/phase2-evidence.test.js"
+    "test:twin": "node --test tests/phase3-digital-twin.test.js",
+    "test:all": "node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js"
   },
   "keywords": [
     "legallens",
