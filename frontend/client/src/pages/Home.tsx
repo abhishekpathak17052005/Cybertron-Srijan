@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
+import { simulateScenario } from "../services/api";
 import { speakSanitizedText, stopSpeaking } from "../utils/speechSanitizer";
 import FormattedCopilotAnswer from "../components/FormattedCopilotAnswer";
 
@@ -139,61 +140,51 @@ export default function Home({ onUpload }: HomeProps) {
   const [copiedLink, setCopiedLink] = useState(false);
   const [noticeDays, setNoticeDays] = useState(30);
   const [exitMode, setExitMode] = useState<"early" | "term" | "mutual">("early");
+  const [explicitWaiver, setExplicitWaiver] = useState(false);
+  const [simLoading, setSimLoading] = useState(false);
+  const [simError, setSimError] = useState<string | null>(null);
+  const [simResult, setSimResult] = useState<any | null>(null);
+  const simReqIdRef = useRef(0);
 
-  const numericPenalty = useMemo(() => {
-    const list = documentData.financialLedger?.contingentLiabilities || [];
-    let sum = 0;
-    list.forEach((item) => {
-      const match = String(item?.amount ?? "").replace(/[^0-9]/g, "");
-      if (match) sum += parseInt(match, 10);
-    });
-    return sum;
-  }, [documentData]);
+  // Single source of truth: delegate scenario calculations to backend Digital Twin API (LL-003)
+  useEffect(() => {
+    if (overviewTab !== "twin" || !documentData.sessionId) return;
 
-  const simulatorEstimate = useMemo(() => {
-    const twinNotice = documentData.digitalTwin?.parameters?.noticeWindows?.[0];
-    const twinPenalty = documentData.digitalTwin?.parameters?.penaltyAmounts?.[0];
-    const hasConflicts = (documentData.digitalTwin?.conflicts || []).some(
-      (c) => c.type === "NOTICE_PERIOD_CONFLICT" || c.type === "PENALTY_AMOUNT_CONFLICT"
-    );
-    const requiredNotice = twinNotice?.days ?? 60;
-    const penaltyValue = twinPenalty?.value ?? numericPenalty;
-    const penaltyLabel = twinPenalty?.raw ?? `₹${penaltyValue.toLocaleString("en-IN")}`;
-    const isTwinGrounded = Boolean(twinNotice && twinPenalty);
+    const controller = new AbortController();
+    const requestId = ++simReqIdRef.current;
 
-    if (exitMode === "mutual") {
-      return {
-        cost: 0,
-        label: "Penalty waived",
-        detail: "Mutual written consent avoids unilateral early-exit liquidated damages.",
-        formula: "mutual_waiver => ₹0",
-        isTwinGrounded,
-        hasConflicts,
-        sources: isTwinGrounded ? [twinNotice!.clauseId, twinPenalty!.clauseId] : [],
-      };
-    }
-    if (noticeDays >= requiredNotice) {
-      return {
-        cost: 0,
-        label: "Notice requirement met",
-        detail: `Providing ${noticeDays} days written notice satisfies the ${requiredNotice}-day window${twinNotice ? ` (${twinNotice.clauseId})` : " (standard assumption)"}.`,
-        formula: `(${noticeDays}d >= ${requiredNotice}d) => ₹0`,
-        isTwinGrounded,
-        hasConflicts,
-        sources: isTwinGrounded ? [twinNotice!.clauseId, twinPenalty!.clauseId] : [],
-      };
-    }
-    const shortfall = requiredNotice - noticeDays;
-    return {
-      cost: penaltyValue,
-      label: "Early-exit penalty triggered",
-      detail: `${shortfall} days short of ${requiredNotice}-day notice${twinNotice ? ` (${twinNotice.clauseId})` : ""} exposes you to ${penaltyLabel}${twinPenalty ? ` (${twinPenalty.clauseId})` : ""}.`,
-      formula: `(${noticeDays}d < ${requiredNotice}d) => ${penaltyLabel}`,
-      isTwinGrounded,
-      hasConflicts,
-      sources: isTwinGrounded ? [twinNotice!.clauseId, twinPenalty!.clauseId] : [],
+    const timer = setTimeout(async () => {
+      setSimLoading(true);
+      setSimError(null);
+      try {
+        const res = await simulateScenario(
+          documentData.sessionId,
+          { noticeDaysProvided: noticeDays, exitMode, explicitWaiver },
+          controller.signal
+        );
+        if (requestId === simReqIdRef.current && res?.success) {
+          setSimResult(res.simulation);
+        }
+      } catch (err: any) {
+        if (err?.code === "ERR_CANCELED" || err?.name === "CanceledError") return;
+        if (requestId === simReqIdRef.current) {
+          setSimError(
+            err?.response?.data?.error || "Unable to compute scenario from backend simulation engine."
+          );
+          setSimResult(null);
+        }
+      } finally {
+        if (requestId === simReqIdRef.current) {
+          setSimLoading(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
     };
-  }, [exitMode, noticeDays, numericPenalty, documentData.digitalTwin]);
+  }, [overviewTab, documentData.sessionId, noticeDays, exitMode, explicitWaiver]);
 
   // Calculate totals from financial ledger
   const statedTotal = useMemo(() => {
@@ -1110,18 +1101,16 @@ export default function Home({ onUpload }: HomeProps) {
         </section>
       )}
 
-      {overviewTab === "twin" && numericPenalty > 0 && (
+      {overviewTab === "twin" && documentData.sessionId && (
         <section className="panel animate-in delay-5" style={{ marginBottom: "16px" }}>
           <div className="panel-heading" style={{ alignItems: "center", flexWrap: "wrap" }}>
             <div>
               <span className="section-kicker">
-                06B · What-if exit simulator ({simulatorEstimate.isTwinGrounded ? "Digital Twin rules" : "illustrative estimate"})
+                06B · What-if exit simulator (Backend Digital Twin Engine)
               </span>
               <h2>Test your exit cost before acting</h2>
               <p style={{ fontSize: "12.5px", color: "#9ba296", marginTop: "4px" }}>
-                {simulatorEstimate.isTwinGrounded
-                  ? `Deterministic calculation from extracted rules (${simulatorEstimate.sources.join(", ")}).`
-                  : "Uses standard 60-day notice assumption for estimation — always verify exact terms in your document."}
+                Calculated server-side from extracted contractual rules. Missing or conflicting rules are surfaced explicitly.
               </p>
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
@@ -1171,33 +1160,118 @@ export default function Home({ onUpload }: HomeProps) {
               <div style={{ display: "flex", justifyContent: "space-between", marginTop: "6px", color: "#7f867b", fontSize: "11.5px", fontFamily: '"DM Mono", monospace' }}>
                 <span>0d</span>
                 <span>30d</span>
-                <span>60d (standard)</span>
+                <span>60d</span>
                 <span>90d</span>
               </div>
+              {exitMode === "mutual" && (
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    marginTop: "14px",
+                    fontSize: "12.5px",
+                    color: "#c5cbbf",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={explicitWaiver}
+                    onChange={(e) => setExplicitWaiver(e.target.checked)}
+                    style={{ width: "15px", height: "15px", accentColor: "var(--lime)" }}
+                  />
+                  <span>Assume counterparty signed an explicit written penalty waiver</span>
+                </label>
+              )}
             </div>
 
             <div
               style={{
                 padding: "16px 20px",
                 borderRadius: "10px",
-                border: `1px solid ${simulatorEstimate.cost > 0 ? "rgba(224,100,90,.35)" : "rgba(143,191,114,.32)"}`,
-                background: simulatorEstimate.cost > 0 ? "var(--coral-soft)" : "var(--success-soft)",
+                border: `1px solid ${
+                  simError || simResult?.ambiguous
+                    ? "rgba(255,209,102,.38)"
+                    : simResult?.calculable && (simResult?.estimatedPenalty ?? 0) > 0
+                    ? "rgba(224,100,90,.35)"
+                    : simResult?.calculable
+                    ? "rgba(143,191,114,.32)"
+                    : "var(--line)"
+                }`,
+                background:
+                  simError || simResult?.ambiguous
+                    ? "rgba(255,209,102,.08)"
+                    : simResult?.calculable && (simResult?.estimatedPenalty ?? 0) > 0
+                    ? "var(--coral-soft)"
+                    : simResult?.calculable
+                    ? "var(--success-soft)"
+                    : "rgba(255,255,255,.02)",
               }}
             >
-              <span style={{ display: "block", font: '500 11px "DM Mono", monospace', textTransform: "uppercase", letterSpacing: ".08em", color: simulatorEstimate.cost > 0 ? "#ff9c92" : "#a9e088" }}>
-                {simulatorEstimate.label}
-              </span>
-              <strong style={{ display: "block", marginTop: "6px", font: '600 32px/1.1 "Space Grotesk", sans-serif', color: simulatorEstimate.cost > 0 ? "#ff9c92" : "#a9e088" }}>
-                ₹{simulatorEstimate.cost.toLocaleString("en-IN")}
-              </strong>
-              <p style={{ marginTop: "6px", fontSize: "13px", lineHeight: 1.5, color: "#dce2d5" }}>{simulatorEstimate.detail}</p>
-              <div style={{ marginTop: "8px", font: '500 11.5px "DM Mono", monospace', color: "#b7bcb2" }}>
-                Formula: {simulatorEstimate.formula}
-              </div>
-              {simulatorEstimate.hasConflicts && (
-                <div style={{ marginTop: "8px", fontSize: "12px", color: "#ffd166" }}>
-                  ⚠ Conflicting notice/penalty clauses detected in Digital Twin — verify governing term.
+              {simLoading ? (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#b7bcb2", fontSize: "13px" }}>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span>Calculating from Digital Twin rules...</span>
                 </div>
+              ) : simError ? (
+                <div style={{ color: "#ffd166", fontSize: "13px" }}>
+                  <strong>Simulation unavailable</strong>
+                  <p style={{ marginTop: "4px", color: "#dce2d5" }}>{simError}</p>
+                </div>
+              ) : !simResult ? (
+                <p style={{ color: "#9ba296", fontSize: "13px" }}>Adjust controls to evaluate scenario.</p>
+              ) : !simResult.calculable ? (
+                <>
+                  <span style={{ display: "block", font: '500 11px "DM Mono", monospace', textTransform: "uppercase", letterSpacing: ".08em", color: "#ffd166" }}>
+                    {simResult.ambiguous ? "Ambiguous / conflicting rules" : "Insufficient contractual evidence"}
+                  </span>
+                  <strong style={{ display: "block", marginTop: "6px", font: '600 20px/1.2 "Space Grotesk", sans-serif', color: "#f5e3aa" }}>
+                    No definitive amount
+                  </strong>
+                  <p style={{ marginTop: "6px", fontSize: "13px", lineHeight: 1.5, color: "#dce2d5" }}>
+                    {simResult.reason || "Cannot calculate reliably from the extracted contract clauses."}
+                  </p>
+                  {Array.isArray(simResult.requiredInformation) && simResult.requiredInformation.length > 0 && (
+                    <ul style={{ margin: "8px 0 0 16px", padding: 0, fontSize: "12px", color: "#b7bcb2" }}>
+                      {simResult.requiredInformation.map((info: string, idx: number) => (
+                        <li key={idx}>{info}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {Array.isArray(simResult.conditionalAlternatives) && simResult.conditionalAlternatives.length > 0 && (
+                    <div style={{ marginTop: "10px", paddingTop: "8px", borderTop: "1px solid var(--line)", fontSize: "12px", color: "#dce2d5" }}>
+                      <strong style={{ color: "#ffd166" }}>Conditional alternatives (hypothetical):</strong>
+                      {simResult.conditionalAlternatives.map((alt: any, idx: number) => (
+                        <div key={idx} style={{ marginTop: "4px" }}>
+                          • {alt.label}: ₹{Number(alt.estimatedPenalty || 0).toLocaleString("en-IN")} ({alt.formula})
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span style={{ display: "block", font: '500 11px "DM Mono", monospace', textTransform: "uppercase", letterSpacing: ".08em", color: (simResult.estimatedPenalty ?? 0) > 0 ? "#ff9c92" : "#a9e088" }}>
+                    {simResult.hypotheticalAssumption ? "Hypothetical scenario" : "Rule-grounded estimate"}
+                  </span>
+                  <strong style={{ display: "block", marginTop: "6px", font: '600 32px/1.1 "Space Grotesk", sans-serif', color: (simResult.estimatedPenalty ?? 0) > 0 ? "#ff9c92" : "#a9e088" }}>
+                    ₹{Number(simResult.estimatedPenalty ?? 0).toLocaleString("en-IN")}
+                  </strong>
+                  <p style={{ marginTop: "6px", fontSize: "13px", lineHeight: 1.5, color: "#dce2d5" }}>
+                    {simResult.formula}
+                  </p>
+                  {Array.isArray(simResult.sourceClauses) && simResult.sourceClauses.length > 0 && (
+                    <div style={{ marginTop: "8px", font: '500 11.5px "DM Mono", monospace', color: "#b7bcb2" }}>
+                      Sources: {simResult.sourceClauses.join(", ")}
+                    </div>
+                  )}
+                  {Array.isArray(simResult.assumptions) && simResult.assumptions.length > 0 && (
+                    <div style={{ marginTop: "6px", fontSize: "11.5px", color: "#9ba296" }}>
+                      {simResult.assumptions.join(" · ")}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

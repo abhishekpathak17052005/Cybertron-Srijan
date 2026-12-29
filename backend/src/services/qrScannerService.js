@@ -377,7 +377,7 @@ export async function extractStatutoryQR(
 
     // Extract certificate number from QR payload or fallback to document text
     let certNo = parsedQr?.certNo || extractCertificateNumberFromText(extractedText);
-    let amount = parsedQr?.amount || extractStampAmountFromText(extractedText) || "₹500";
+    let amount = parsedQr?.amount || extractStampAmountFromText(extractedText) || null;
     let registryDomain = parsedQr?.domain || (isGovVerified ? "stockholding.com" : null);
 
     if (certNo) {

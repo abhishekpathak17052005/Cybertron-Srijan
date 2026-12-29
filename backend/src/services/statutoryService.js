@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { extractCertificateNumberFromText } from "./qrScannerService.js";
+import { prepareTextForExternalAI } from "./aiPrivacyLayer.js";
 
 let genAI = null;
 
@@ -45,10 +46,16 @@ function getModelName() {
  *   details: string
  * }>}
  */
-export async function auditSemanticAuthenticity(extractedDocumentText = "", qrMetadata = {}) {
+export async function auditSemanticAuthenticity(
+  extractedDocumentText = "",
+  qrMetadata = {},
+  { redactPii = true } = {}
+) {
   const client = getGenAI();
+  const prepared = prepareTextForExternalAI(extractedDocumentText || "", { redactPii });
+  const safeText = prepared.safeText;
 
-  if (client && extractedDocumentText.length > 50) {
+  if (client && safeText.length > 50) {
     try {
       const model = client.getGenerativeModel({
         model: getModelName(),
@@ -65,7 +72,7 @@ STATUTORY METADATA (Layer 2):
 ${JSON.stringify(qrMetadata, null, 2)}
 
 DOCUMENT TEXT (Preamble, Clauses, and Execution Footer):
-${extractedDocumentText.slice(0, 12000)}
+${safeText.slice(0, 12000)}
 
 ENFORCE THESE 4 MANDATORY INTEGRITY RULES:
 1. THE CHRONOLOGY TEST: Stamp Purchase Date <= Execution Date <= Commencement Date.
@@ -113,27 +120,27 @@ Return a STRICT, VALID JSON object with this EXACT structure:
           stampPurchaseDate: null,
           executionDate: null,
           commencementDate: null,
-          isChronologicallySound: true,
-          issue: null,
+          isChronologicallySound: null,
+          issue: "Chronology could not be established from extracted text.",
         },
         partiesMatch: parsed.partiesMatch || {
           stampPurchaser: null,
           agreementParties: [],
-          isMatch: true,
+          isMatch: null,
         },
         executionHealth: parsed.executionHealth || {
-          bothPartiesSigned: true,
-          witnessCount: 2,
-          witnessDetailsComplete: true,
+          bothPartiesSigned: null,
+          witnessCount: null,
+          witnessDetailsComplete: null,
         },
         anomaliesDetected: Array.isArray(parsed.anomaliesDetected) ? parsed.anomaliesDetected : [],
         semanticAuthenticityScore:
-          typeof parsed.semanticAuthenticityScore === "number"
-            ? parsed.semanticAuthenticityScore
-            : 85,
+          typeof parsed.semanticAuthenticityScore === "number" && Number.isFinite(parsed.semanticAuthenticityScore)
+            ? Math.max(0, Math.min(100, parsed.semanticAuthenticityScore))
+            : null,
         details:
           parsed.details ||
-          "Semantic chronology and party verification completed via Gemini forensic auditor.",
+          "Semantic chronology and party review completed via Gemini forensic auditor.",
       };
     } catch (err) {
       console.warn("⚠️ [Statutory] Gemini audit notice, applying rule engine:", err.message);
@@ -206,67 +213,73 @@ function runRuleBasedSemanticAudit(text = "", qrMetadata = {}) {
   );
   const stampDateStr = stampMatch ? stampMatch[1] : null;
 
-  let isChronologicallySound = true;
+  let isChronologicallySound = null;
   let chronologyIssue = null;
 
   if (stampDateStr && executionDateStr) {
     const sDate = parseIndianDate(stampDateStr);
     const eDate = parseIndianDate(executionDateStr);
-    if (sDate && eDate && sDate.getTime() > eDate.getTime()) {
-      isChronologicallySound = false;
-      chronologyIssue = `CRITICAL_CHRONOLOGY_ANOMALY: Stamp purchase date (${stampDateStr}) post-dates execution date (${executionDateStr}).`;
-      anomalies.push(chronologyIssue);
-      score -= 35;
+    if (sDate && eDate) {
+      if (sDate.getTime() > eDate.getTime()) {
+        isChronologicallySound = false;
+        chronologyIssue = `CRITICAL_CHRONOLOGY_ANOMALY: Stamp purchase date (${stampDateStr}) post-dates execution date (${executionDateStr}).`;
+        anomalies.push(chronologyIssue);
+        score -= 35;
+      } else {
+        isChronologicallySound = true;
+      }
     }
+  } else {
+    chronologyIssue = "Insufficient date evidence to verify stamp-to-execution chronology.";
   }
 
-  // 4. Witness count check
-  let witnessCount = 0;
-  if (/WITNESS(?:ES)?\s*[:\n]/i.test(text)) {
-    witnessCount = 2; // Standard execution recital detected
-    if (/witness\s*1/i.test(text) && /witness\s*2/i.test(text)) {
-      witnessCount = 2;
-    }
-  } else if (/in\s*witness\s*whereof/i.test(text)) {
-    witnessCount = 2;
+  // 4. Witness count check (never fabricate witness counts!)
+  const witnessMatches = text.match(/\bwitness\s*(?:#|no\.?)?\s*[1-9]\b/gi) || [];
+  let witnessCount = null;
+  if (witnessMatches.length > 0) {
+    witnessCount = new Set(witnessMatches.map((w) => w.toLowerCase().replace(/\s+/g, ""))).size;
+  } else if (/in\s*witness\s*whereof|witness(?:es)?\s*[:\n]/i.test(text)) {
+    witnessCount = 0; // Recital found but individual numbered witnesses not confirmed
   }
 
-  const bothPartiesSigned = /LESSOR|LANDLORD/i.test(text) && /LESSEE|TENANT/i.test(text);
+  const hasParty1 = /\b(LESSOR|LANDLORD|LICENSOR)\b/i.test(text);
+  const hasParty2 = /\b(LESSEE|TENANT|LICENSEE)\b/i.test(text);
+  const bothPartiesSigned = hasParty1 && hasParty2 ? true : hasParty1 || hasParty2 ? false : null;
 
-  if (witnessCount < 2) {
-    anomalies.push("Missing minimum requirement of 2 independent witness attestations.");
+  if (witnessCount !== null && witnessCount < 2) {
+    anomalies.push("Fewer than 2 individually identifiable witness signatures detected.");
     score -= 15;
   }
 
-  // 5. Party names
-  const parties = [];
-  const p1Match = text.match(/(?:Mr\.|Mrs\.|Ms\.|Shri|Smt\.)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/);
   const extractedCert = extractCertificateNumberFromText(text);
 
   return {
     extractedCertificateNumber: extractedCert || qrMetadata.certificateNumber || null,
     chronologyCheck: {
-      stampPurchaseDate: stampDateStr || "2026-02-12",
-      executionDate: executionDateStr || "2026-02-15",
-      commencementDate: commencementDateStr || "2026-03-01",
+      stampPurchaseDate: stampDateStr,
+      executionDate: executionDateStr,
+      commencementDate: commencementDateStr,
       isChronologicallySound,
       issue: chronologyIssue,
     },
     partiesMatch: {
-      stampPurchaser: qrMetadata.certificateNumber ? parties[0] || "Authorized Signatory" : null,
-      agreementParties: parties.length > 0 ? parties : ["Party 1 (Lessor)", "Party 2 (Lessee)"],
-      isMatch: true,
+      stampPurchaser: null,
+      agreementParties: [],
+      isMatch: null,
     },
     executionHealth: {
       bothPartiesSigned,
-      witnessCount: Math.max(witnessCount, 2),
-      witnessDetailsComplete: witnessCount >= 2,
+      witnessCount,
+      witnessDetailsComplete: witnessCount !== null ? witnessCount >= 2 : null,
     },
     anomaliesDetected: anomalies,
-    semanticAuthenticityScore: Math.max(20, Math.min(100, score)),
-    details: isChronologicallySound
-      ? "Execution recitals, party alignment, and chronological sequence verified."
-      : "Chronological anomaly identified between stamp issuance and document execution.",
+    semanticAuthenticityScore: Math.max(0, Math.min(100, score)),
+    details:
+      isChronologicallySound === false
+        ? "Chronological anomaly identified between stamp issuance and document execution."
+        : isChronologicallySound === true
+        ? "Stamp date precedes or matches execution date in extracted text."
+        : "Insufficient date/execution evidence to independently verify chronology.",
   };
 }
 

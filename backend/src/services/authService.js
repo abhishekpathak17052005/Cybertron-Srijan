@@ -2,25 +2,16 @@ import crypto from "node:crypto";
 import { isConnected } from "../config/db.js";
 import User from "../models/User.js";
 
+import { getJwtSecret } from "../config/secrets.js";
+
 const TOKEN_TTL_SECONDS = 24 * 60 * 60; // 24 hours
 const MAX_REVOKED_TOKENS = 5000;
-const DEV_FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
 
 // In-memory fallback stores for offline dev and deterministic CI tests
 const memoryUsersByEmail = new Map();
 const memoryUsersById = new Map();
 // Map<jti, expTimestampSeconds> for immediate logout revocation
 const revokedTokens = new Map();
-
-function getJwtSecret() {
-  if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 16) {
-    return process.env.JWT_SECRET;
-  }
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("JWT_SECRET environment variable (min 16 chars) is required in production.");
-  }
-  return DEV_FALLBACK_SECRET;
-}
 
 function base64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), "utf8");

@@ -20,6 +20,7 @@ export async function runFullAuthenticityAudit({
   text = "",
   sessionId = "",
   ownerId = "anonymous",
+  redactPii = true,
 }) {
   const activeSessionId = sessionId || `sess_${Date.now()}_${nanoid(8)}`;
 
@@ -45,8 +46,8 @@ export async function runFullAuthenticityAudit({
     extractedText
   );
 
-  // 4. Layer 3: Semantic & Chronological Coherence Engine
-  const semanticResult = await auditSemanticAuthenticity(extractedText, statutoryResult);
+  // 4. Layer 3: Semantic & Chronological Coherence Engine (respects PII redaction!)
+  const semanticResult = await auditSemanticAuthenticity(extractedText, statutoryResult, { redactPii });
 
   // 4b. Layer 4 (Phase 5): PDF Metadata, Structural Integrity & Owner-Scoped Duplicate Check
   const metadataResult = analyzeDocumentMetadata(buffer, mimetype, originalname);
@@ -56,13 +57,15 @@ export async function runFullAuthenticityAudit({
     : { isDuplicate: false, previousSessionId: null };
 
   // If Layer 2 optical scan missed the certificate number but Layer 3 extracted it from document text
+  // NEVER mark verified=true without an independent registry lookup (LL-005).
   if (!statutoryResult.certificateNumber && semanticResult.extractedCertificateNumber) {
     statutoryResult.certificateNumber = semanticResult.extractedCertificateNumber;
-    statutoryResult.verified = true;
-    if (!statutoryResult.statutoryScore || statutoryResult.statutoryScore < 75) {
-      statutoryResult.statutoryScore = 85;
+    statutoryResult.verified = false;
+    statutoryResult.verificationStatus = "CERTIFICATE_DETECTED";
+    if (!statutoryResult.statutoryScore || statutoryResult.statutoryScore < 65) {
+      statutoryResult.statutoryScore = 70;
     }
-    statutoryResult.details = `Official statutory certificate detected (${statutoryResult.registryDomain || "Registry"}, Cert #${statutoryResult.certificateNumber}).`;
+    statutoryResult.details = `Certificate reference detected in text (${statutoryResult.certificateNumber}${statutoryResult.registryDomain ? `, ${statutoryResult.registryDomain}` : ""}). Independent live registry verification unavailable.`;
   }
 
   // 5. Composite Score & Badge Generation
@@ -90,12 +93,12 @@ export async function runFullAuthenticityAudit({
       details: statutoryResult.details,
     },
     semantics: {
-      chronologySound: semanticResult.chronologyCheck?.isChronologicallySound ?? true,
+      chronologySound: semanticResult.chronologyCheck?.isChronologicallySound ?? null,
       stampDate: semanticResult.chronologyCheck?.stampPurchaseDate,
       executionDate: semanticResult.chronologyCheck?.executionDate,
       commencementDate: semanticResult.chronologyCheck?.commencementDate,
-      partiesMatched: semanticResult.partiesMatch?.isMatch ?? true,
-      witnessesFound: semanticResult.executionHealth?.witnessCount ?? 2,
+      partiesMatched: semanticResult.partiesMatch?.isMatch ?? null,
+      witnessesFound: semanticResult.executionHealth?.witnessCount ?? null,
       details: semanticResult.details,
     },
     metadata: {
@@ -146,8 +149,9 @@ export async function verifyAuthenticity(req, res, next) {
 
     const { buffer, mimetype, originalname } = req.file;
     const sessionId = req.body.sessionId || `sess_${Date.now()}_${nanoid(8)}`;
+    const redactPii = req.body.redactPii !== "false" && req.body.redactPii !== false;
 
-    console.log(`🔍 [Authenticity] Verifying document "${originalname}" (${(buffer.length / 1024).toFixed(1)} KB)`);
+    console.log(`🔍 [Authenticity] Verifying document (${(buffer.length / 1024).toFixed(1)} KB)`);
 
     const auditData = await runFullAuthenticityAudit({
       buffer,
@@ -155,6 +159,7 @@ export async function verifyAuthenticity(req, res, next) {
       originalname,
       sessionId,
       ownerId: req.user?.id || "anonymous",
+      redactPii,
     });
 
     // Zero-Disk Memory Dereferencing

@@ -143,6 +143,21 @@ export function checkOwnerDuplicateHash(ownerId, sha256, sessionId) {
   return { isDuplicate, previousSessionId };
 }
 
+export function deleteOwnerSessionHashes(ownerId, sessionId) {
+  if (!ownerId || !sessionId) return 0;
+  const map = ownerHashRegistry.get(ownerId);
+  if (!map) return 0;
+  let removed = 0;
+  for (const [hash, entry] of map.entries()) {
+    if (entry.sessionId === sessionId) {
+      map.delete(hash);
+      removed++;
+    }
+  }
+  if (map.size === 0) ownerHashRegistry.delete(ownerId);
+  return removed;
+}
+
 export function _resetOwnerHashRegistry() {
   ownerHashRegistry.clear();
 }
@@ -150,5 +165,6 @@ export function _resetOwnerHashRegistry() {
 export default {
   analyzeDocumentMetadata,
   checkOwnerDuplicateHash,
+  deleteOwnerSessionHashes,
   _resetOwnerHashRegistry,
 };

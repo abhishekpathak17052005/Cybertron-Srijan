@@ -68,6 +68,7 @@ function AppContent() {
   });
   const [recipientEmail, setRecipientEmail] = useState(userProfile?.email || "");
   const [redactPii, setRedactPii] = useState(true);
+  const [allowUnredactedImageAI, setAllowUnredactedImageAI] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -117,13 +118,24 @@ function AppContent() {
     setSelectedFile(event.dataTransfer.files[0] ?? null);
   };
 
+  const isSelectedFileImage = Boolean(
+    selectedFile &&
+      (selectedFile.type.startsWith("image/") || /\.(jpg|jpeg|png|webp|tiff|bmp)$/i.test(selectedFile.name))
+  );
+
   const startAnalysis = async () => {
     if (!selectedFile) return;
-    const success = await uploadDocument(selectedFile, recipientEmail, redactPii);
+    const success = await uploadDocument(
+      selectedFile,
+      recipientEmail,
+      redactPii,
+      isSelectedFileImage ? allowUnredactedImageAI : false
+    );
     if (success) {
       setTimeout(() => {
         setShowUpload(false);
         setSelectedFile(null);
+        setAllowUnredactedImageAI(false);
         navigate("Overview");
       }, 700);
     }
@@ -324,12 +336,45 @@ function AppContent() {
               />
               <span>Redact PII (Aadhaar, PAN, Phone, Email) before AI scan</span>
             </label>
+            {isSelectedFileImage && redactPii && (
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "9px",
+                  marginTop: "10px",
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid rgba(255, 209, 102, 0.35)",
+                  background: "rgba(255, 209, 102, 0.08)",
+                  fontSize: "12px",
+                  lineHeight: 1.45,
+                  color: "#f2d68b",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowUnredactedImageAI}
+                  onChange={(e) => setAllowUnredactedImageAI(e.target.checked)}
+                  disabled={isAnalyzing}
+                  style={{ width: "15px", height: "15px", marginTop: "2px", accentColor: "var(--lime)" }}
+                />
+                <span>
+                  I understand local pixel-level PII redaction is not yet supported for image scans. Allow sending this image to external vision AI for analysis.
+                </span>
+              </label>
+            )}
             {uploadError && <div className="upload-error"><AlertCircle size={16} /><span>{uploadError}</span></div>}
             <div className="modal-footer">
               <span><ShieldCheck size={14} /> Zero persistent file storage</span>
               <div className="upload-actions">
                 <button className="secondary-button" onClick={() => setShowUpload(false)} disabled={isAnalyzing}>Cancel</button>
-                <button className="lime-button" onClick={startAnalysis} disabled={!selectedFile || isAnalyzing}>
+                <button
+                  className="lime-button"
+                  onClick={startAnalysis}
+                  disabled={!selectedFile || isAnalyzing || (isSelectedFileImage && redactPii && !allowUnredactedImageAI)}
+                >
                   {isAnalyzing ? <><Loader2 size={15} className="animate-spin" /> Analyzing...</> : <><Sparkles size={15} /> Run Intelligence Scan</>}
                 </button>
               </div>

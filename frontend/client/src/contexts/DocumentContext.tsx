@@ -256,7 +256,7 @@ interface DocumentContextType {
   uploadStage: string;
   uploadError: string | null;
   tasks: TaskItem[];
-  uploadDocument: (file: File, email?: string, redactPii?: boolean) => Promise<boolean>;
+  uploadDocument: (file: File, email?: string, redactPii?: boolean, allowUnredactedImageAI?: boolean) => Promise<boolean>;
   purgeCurrentSession: () => Promise<Record<string, any> | null>;
   verifyDocumentAuthenticity: (file: File) => Promise<AuthenticityAudit | null>;
   askCopilot: (question: string) => Promise<{ answer: string; citations: any[]; connectedClauses: string[] }>;
@@ -294,7 +294,12 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       .catch(() => {});
   }, [sessionId]);
 
-  const uploadDocument = async (file: File, email?: string, redactPii = true): Promise<boolean> => {
+  const uploadDocument = async (
+    file: File,
+    email?: string,
+    redactPii = true,
+    allowUnredactedImageAI = false
+  ): Promise<boolean> => {
     setIsAnalyzing(true);
     setUploadProgress(10);
     setUploadStage("Allocating RAM buffer (Zero-Disk privacy)...");
@@ -313,7 +318,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const res = await analyzeDocument(file, email, (pct) => {
         if (pct < 30) setUploadProgress(pct);
-      }, redactPii);
+      }, redactPii, allowUnredactedImageAI);
 
       clearTimeout(stepTimer1);
       clearTimeout(stepTimer2);

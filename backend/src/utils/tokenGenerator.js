@@ -1,11 +1,8 @@
-import crypto from "crypto";
+import crypto from "node:crypto";
+import { getActionTokenSecret } from "../config/secrets.js";
 
-const DEFAULT_SECRET = "legallens_secure_hmac_secret_key_2026_spec_production_environment";
 const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-function getSecret() {
-  return process.env.JWT_SECRET || DEFAULT_SECRET;
-}
+const TOKEN_PURPOSE = "reminder_action";
 
 /**
  * Escape dynamic strings before inserting into HTML responses / email templates.
@@ -20,38 +17,38 @@ export function escapeHtml(value = "") {
 }
 
 /**
- * Generate an expiring HMAC-SHA256 token for email one-click actions.
- * Format: "<expTimestamp>.<hexSignature>"
+ * Generate a scoped, expiring HMAC-SHA256 token for email one-click actions.
+ * Format: "<expTimestamp>.<nonce>.<hexSignature>"
+ * Bound strictly to purpose, taskId, action, exp, and unique nonce.
  */
 export function generateActionToken(taskId, action, ttlMs = DEFAULT_TTL_MS) {
-  const secret = getSecret();
+  const secret = getActionTokenSecret();
   const exp = Date.now() + ttlMs;
-  const payload = `${taskId}:${action}:${exp}`;
+  const nonce = crypto.randomBytes(8).toString("hex");
+  const payload = `${TOKEN_PURPOSE}:${taskId}:${action}:${exp}:${nonce}`;
   const sig = crypto.createHmac("sha256", secret).update(payload).digest("hex");
-  return `${exp}.${sig}`;
+  return `${exp}.${nonce}.${sig}`;
 }
 
 /**
- * Verify an HMAC-SHA256 token (supports both new expiring tokens and legacy tokens).
+ * Verify a scoped, expiring HMAC-SHA256 action token.
+ * REJECTS legacy non-expiring tokens without expiry/nonce!
  * Uses constant-time timingSafeEqual to prevent timing side-channel attacks.
  */
 export function verifyActionToken(taskId, action, token) {
   if (!taskId || !action || !token || typeof token !== "string") return false;
 
-  const secret = getSecret();
-  let expectedHex;
-  let providedHex;
+  const parts = token.split(".");
+  // Strictly reject legacy non-expiring formats
+  if (parts.length !== 3) return false;
 
-  if (token.includes(".")) {
-    const [expStr, sigHex] = token.split(".");
-    const exp = Number(expStr);
-    if (!Number.isFinite(exp) || Date.now() > exp || !sigHex) return false;
-    expectedHex = crypto.createHmac("sha256", secret).update(`${taskId}:${action}:${exp}`).digest("hex");
-    providedHex = sigHex;
-  } else {
-    expectedHex = crypto.createHmac("sha256", secret).update(`${taskId}:${action}`).digest("hex");
-    providedHex = token;
-  }
+  const [expStr, nonce, providedHex] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || Date.now() > exp || !nonce || !providedHex) return false;
+
+  const secret = getActionTokenSecret();
+  const payload = `${TOKEN_PURPOSE}:${taskId}:${action}:${exp}:${nonce}`;
+  const expectedHex = crypto.createHmac("sha256", secret).update(payload).digest("hex");
 
   try {
     const expectedBuffer = Buffer.from(expectedHex, "hex");

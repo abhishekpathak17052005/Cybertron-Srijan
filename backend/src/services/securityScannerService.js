@@ -1,13 +1,8 @@
 import crypto from "node:crypto";
-
-const DEFAULT_SECRET = "legallens_secure_hmac_secret_key_2026_spec_production_environment";
-
-function getSecret() {
-  return process.env.JWT_SECRET || DEFAULT_SECRET;
-}
+import { getReceiptSigningSecret } from "../config/secrets.js";
 
 /**
- * Compute SHA-256 fingerprint of raw in-memory document buffer before wiping it.
+ * Compute SHA-256 fingerprint of raw in-memory document buffer.
  */
 export function computeSha256(buffer) {
   if (!buffer || !Buffer.isBuffer(buffer)) return null;
@@ -31,7 +26,6 @@ export function scanPromptInjection(text = "") {
   const findings = [];
   let riskScore = 0;
 
-  // 1. Detect invisible / zero-width / bidi override Unicode characters
   const invisibleRegex = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
   const invisibleMatches = text.match(invisibleRegex) || [];
   const invisibleCharCount = invisibleMatches.length;
@@ -40,7 +34,6 @@ export function scanPromptInjection(text = "") {
     findings.push(`Stripped ${invisibleCharCount} hidden/zero-width Unicode character(s).`);
   }
 
-  // 2. Detect adversarial prompt-override instructions
   const injectionPatterns = [
     { re: /ignore\s+(?:all\s+|previous\s+|prior\s+|above\s+)?instructions/gi, label: "Instruction override attempt" },
     { re: /disregard\s+(?:all\s+|previous\s+|prior\s+)?(?:rules|instructions|prompts)/gi, label: "Rule disregard directive" },
@@ -75,7 +68,7 @@ export function scanPromptInjection(text = "") {
 
 /**
  * Detect & optionally redact sensitive Indian/global PII before sending text to external LLMs.
- * Never returns raw PII values in the report metadata.
+ * Never returns raw PII values in report metadata.
  */
 export function scanAndRedactPII(text = "", { redact = true } = {}) {
   if (!text || typeof text !== "string") {
@@ -125,8 +118,15 @@ export function scanAndRedactPII(text = "", { redact = true } = {}) {
   };
 }
 
+function signPayload(payload) {
+  return crypto
+    .createHmac("sha256", getReceiptSigningSecret())
+    .update(JSON.stringify(payload))
+    .digest("hex");
+}
+
 /**
- * Generate a tamper-evident HMAC-SHA256 signed integrity receipt for the analyzed session.
+ * Generate a tamper-evident HMAC-SHA256 signed integrity receipt (separated receipt key).
  */
 export function generateIntegrityReceipt({
   sessionId,
@@ -140,7 +140,8 @@ export function generateIntegrityReceipt({
 }) {
   const issuedAt = new Date().toISOString();
   const payload = {
-    version: "1.0",
+    version: "2.0",
+    purpose: "integrity_receipt",
     sessionId,
     fileName,
     sha256,
@@ -149,20 +150,31 @@ export function generateIntegrityReceipt({
     authenticityScore,
     promptInjectionStatus,
     piiRedactedCount,
-    zeroDiskGuarantee: true,
     issuedAt,
   };
-
-  const signature = crypto
-    .createHmac("sha256", getSecret())
-    .update(JSON.stringify(payload))
-    .digest("hex");
 
   return {
     ...payload,
     algorithm: "HMAC-SHA256",
-    signature,
+    signature: signPayload(payload),
   };
+}
+
+/**
+ * Verify a previously issued integrity receipt without exposing the signing secret.
+ */
+export function verifyIntegrityReceipt(receipt) {
+  if (!receipt || typeof receipt !== "object" || !receipt.signature) return false;
+  const { algorithm: _alg, signature, ...payload } = receipt;
+  const expected = signPayload(payload);
+  try {
+    const a = Buffer.from(expected, "hex");
+    const b = Buffer.from(String(signature), "hex");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -171,20 +183,18 @@ export function generateIntegrityReceipt({
 export function generatePurgeReceipt(sessionId, clearedStores = []) {
   const purgedAt = new Date().toISOString();
   const payload = {
+    version: "2.0",
+    purpose: "purge_receipt",
     sessionId,
     status: "PURGED",
     clearedStores,
     purgedAt,
   };
-  const signature = crypto
-    .createHmac("sha256", getSecret())
-    .update(JSON.stringify(payload))
-    .digest("hex");
 
   return {
     ...payload,
     algorithm: "HMAC-SHA256",
-    signature,
+    signature: signPayload(payload),
   };
 }
 
@@ -193,5 +203,6 @@ export default {
   scanPromptInjection,
   scanAndRedactPII,
   generateIntegrityReceipt,
+  verifyIntegrityReceipt,
   generatePurgeReceipt,
 };

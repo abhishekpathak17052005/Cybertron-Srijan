@@ -72,11 +72,15 @@ export async function analyzeDocument(
   file: File,
   recipientEmail?: string,
   onProgress?: (percent: number) => void,
-  redactPii = true
+  redactPii = true,
+  allowUnredactedImageAI = false
 ) {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("redactPii", String(redactPii));
+  if (allowUnredactedImageAI) {
+    formData.append("allowUnredactedImageAI", "true");
+  }
   if (recipientEmail) {
     formData.append("recipientEmail", recipientEmail);
   }
@@ -142,11 +146,13 @@ export async function verifyAuthenticity(file: File, sessionId?: string) {
 
 export async function simulateScenario(
   sessionId: string,
-  payload: { noticeDaysProvided: number; exitMode: "early" | "term" | "mutual" }
+  payload: { noticeDaysProvided: number; exitMode: "early" | "term" | "mutual"; explicitWaiver?: boolean },
+  signal?: AbortSignal
 ) {
   const response = await apiClient.post(
     `/api/documents/${encodeURIComponent(sessionId)}/simulate`,
-    payload
+    payload,
+    { signal }
   );
   return response.data;
 }

@@ -3,6 +3,7 @@ import vectorService from "../services/vectorService.js";
 import graphService from "../services/graphService.js";
 import documentSessionService from "../services/documentSessionService.js";
 import { verifyCopilotCitations } from "../services/evidenceEngine.js";
+import { prepareTextForExternalAI, sanitizeClausesForExternalAI } from "../services/aiPrivacyLayer.js";
 
 /**
  * POST /api/chat/query
@@ -37,15 +38,18 @@ export async function queryChat(req, res, next) {
     // Strict ownership & expiry check (throws 404 if missing/expired, 403 if wrong owner)
     const documentContext = documentSessionService.getDocumentContext(sessionId.trim(), req.user.id);
 
+    const redactPii = req.body?.redactPii !== false && req.body?.redactPii !== "false";
+    const safeQuestion = prepareTextForExternalAI(question, { redactPii }).safeText;
+
     console.log(`💬 [Chat] Scoped query on session ${documentContext.sessionId} for user ${req.user.id}`);
 
-    // 1. Generate query embedding (768 dims)
-    const queryEmbedding = await geminiService.generateEmbedding(question);
+    // 1. Generate query embedding (768 dims) from redacted question
+    const queryEmbedding = await geminiService.generateEmbedding(safeQuestion);
 
     // 2. Hybrid Search strictly scoped to the verified session
     let retrieved = await vectorService.searchSimilarClauses(
       documentContext.sessionId,
-      question,
+      safeQuestion,
       queryEmbedding,
       4
     );
@@ -68,12 +72,20 @@ export async function queryChat(req, res, next) {
       graphPath = graphResult.graphPath || [];
     }
 
+    // Sanitize retrieved clauses and document context BEFORE sending to external LLM
+    const safeClauses = sanitizeClausesForExternalAI(expandedClauses, { redactPii });
+    const safeDocumentContext = {
+      ...documentContext,
+      textExcerpt: prepareTextForExternalAI(documentContext.textExcerpt || "", { redactPii }).safeText,
+      clauses: safeClauses,
+    };
+
     // 4. Grounded inference strictly scoped to the active document
     const chatResult = await geminiService.generateChatAnswer({
-      question,
-      retrievedClauses: expandedClauses,
+      question: safeQuestion,
+      retrievedClauses: safeClauses,
       graphPath,
-      documentContext,
+      documentContext: safeDocumentContext,
     });
 
     // 4b. Phase 2 Evidence Proof Engine: verify citations independently against source pages

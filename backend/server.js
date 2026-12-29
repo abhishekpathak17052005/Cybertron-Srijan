@@ -12,6 +12,7 @@ dotenv.config();
 import express from "express";
 import cors from "cors";
 import { connectDB, isConnected } from "./src/config/db.js";
+import { validateProductionSecrets } from "./src/config/secrets.js";
 import { initAgenda, getAgenda } from "./src/config/agenda.js";
 import authRoutes from "./src/routes/authRoutes.js";
 import documentRoutes from "./src/routes/documentRoutes.js";
@@ -114,6 +115,7 @@ app.use(errorHandler);
 // Start server
 async function startServer() {
   console.log("🚀 [LegalLens] Starting backend services...");
+  validateProductionSecrets();
 
   // Initialize DB and background scheduler
   await connectDB();

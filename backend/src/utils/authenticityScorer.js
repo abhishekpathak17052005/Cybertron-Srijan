@@ -1,158 +1,197 @@
 /**
- * Compute the composite authenticity score and generate standard forensic badges
+ * Honest Document Authenticity Scorer & Unified Evidence State Model (LL-005)
  *
- * Scoring Formula (Section 6, authenticity.md):
- * Final Score = (S_Forensic * 0.25) + (S_Statutory * 0.40) + (S_Semantic * 0.35)
- *
- * @param {object} forensicResult - Output from Layer 1
- * @param {object} statutoryResult - Output from Layer 2
- * @param {object} semanticResult - Output from Layer 3
- * @returns {{
- *   score: number,
- *   verdict: "VERIFIED_VALID" | "MODERATE_AUTHENTICITY_VERIFIED" | "CAUTION_INCOMPLETE" | "HIGH_RISK_TAMPERED",
- *   badges: Array<{ label: string, status: "PASS" | "WARN" | "FAIL", details: string }>,
- *   discrepancies: string[],
- *   flaggedIssues: string[]
- * }}
+ * Unified Evidence States:
+ * - QR_DECODED
+ * - CERTIFICATE_DETECTED
+ * - REGISTRY_VERIFIED
+ * - REGISTRY_UNAVAILABLE
+ * - SIGNATURE_MARKER_DETECTED
+ * - SIGNATURE_CRYPTOGRAPHICALLY_VERIFIED
+ * - POTENTIAL_TAMPERING
+ * - INSUFFICIENT_EVIDENCE
  */
-export function calculateAuthenticityScore(forensicResult, statutoryResult, semanticResult) {
-  const sForensic = forensicResult.elaScore || 85;
-  const sStatutory = statutoryResult.statutoryScore || 50;
-  const sSemantic = semanticResult.semanticAuthenticityScore || 80;
 
-  // Weighted composite score calculation
-  const weighted = sForensic * 0.25 + sStatutory * 0.4 + sSemantic * 0.35;
-  let finalScore = Math.round(Math.max(0, Math.min(100, weighted)));
+export function calculateAuthenticityScore(forensicResult = {}, statutoryResult = {}, semanticResult = {}) {
+  const sForensic = typeof forensicResult.elaScore === "number" ? forensicResult.elaScore : null;
+  const sStatutory = typeof statutoryResult.statutoryScore === "number" ? statutoryResult.statutoryScore : null;
+  const sSemantic = typeof semanticResult.semanticAuthenticityScore === "number" ? semanticResult.semanticAuthenticityScore : null;
 
-  // Critical safety override: Tampering alert or post-dated stamp instantly caps score to HIGH_RISK tier
+  // Compute weighted score ONLY from layers with actual available evidence
+  const components = [];
+  if (sForensic !== null) components.push({ score: sForensic, weight: 0.25 });
+  if (sStatutory !== null) components.push({ score: sStatutory, weight: 0.4 });
+  if (sSemantic !== null) components.push({ score: sSemantic, weight: 0.35 });
+
+  let finalScore = 0;
+  if (components.length > 0) {
+    const totalWeight = components.reduce((acc, c) => acc + c.weight, 0);
+    const weighted = components.reduce((acc, c) => acc + c.score * (c.weight / totalWeight), 0);
+    finalScore = Math.round(Math.max(0, Math.min(100, weighted)));
+  }
+
+  // Safety overrides
   if (forensicResult.tamperAlert) {
     finalScore = Math.min(finalScore, 35);
   }
-  if (semanticResult.chronologyCheck && !semanticResult.chronologyCheck.isChronologicallySound) {
+  if (semanticResult.chronologyCheck?.isChronologicallySound === false) {
     finalScore = Math.min(finalScore, 38);
   }
 
-  // Determine Classification Tier
-  let verdict = "MODERATE_AUTHENTICITY_VERIFIED";
-  if (finalScore >= 90) {
-    verdict = "VERIFIED_VALID";
-  } else if (finalScore >= 70) {
-    verdict = "MODERATE_AUTHENTICITY_VERIFIED";
-  } else if (finalScore >= 40) {
-    verdict = "CAUTION_INCOMPLETE";
-  } else {
-    verdict = "HIGH_RISK_TAMPERED";
+  // Unified evidence state list
+  const evidenceStates = [];
+  if (forensicResult.tamperAlert) evidenceStates.push("POTENTIAL_TAMPERING");
+  if (statutoryResult.qrDetected) evidenceStates.push("QR_DECODED");
+  if (statutoryResult.certificateNumber && !statutoryResult.qrDetected) evidenceStates.push("CERTIFICATE_DETECTED");
+  if (statutoryResult.registryVerified === true) evidenceStates.push("REGISTRY_VERIFIED");
+  else evidenceStates.push("REGISTRY_UNAVAILABLE");
+
+  if (evidenceStates.length === 1 && evidenceStates[0] === "REGISTRY_UNAVAILABLE" && components.length === 0) {
+    evidenceStates.push("INSUFFICIENT_EVIDENCE");
   }
 
-  // Generate 4 Standard Verification Badges
+  // Honest classification verdict (never claim VERIFIED_VALID without real registry verification!)
+  let verdict = "CAUTION_INCOMPLETE";
+  if (forensicResult.tamperAlert || semanticResult.chronologyCheck?.isChronologicallySound === false) {
+    verdict = "HIGH_RISK_TAMPERED";
+  } else if (finalScore >= 90 && statutoryResult.registryVerified === true) {
+    verdict = "VERIFIED_VALID";
+  } else if (finalScore >= 65) {
+    verdict = "MODERATE_AUTHENTICITY_VERIFIED";
+  } else {
+    verdict = "CAUTION_INCOMPLETE";
+  }
+
   const badges = [];
 
-  // Badge 1: e-Stamp QR Verified
-  if (statutoryResult.qrDetected && statutoryResult.verified) {
+  // Badge 1: Statutory / Registry Evidence
+  if (statutoryResult.registryVerified === true) {
     badges.push({
-      label: "e-Stamp QR Verified",
+      label: "Registry Verified",
       status: "PASS",
-      details: `${statutoryResult.registryDomain || "Registry"} Cert #${statutoryResult.certificateNumber || "VERIFIED"}`,
+      evidenceState: "REGISTRY_VERIFIED",
+      details: `${statutoryResult.registryDomain || "Registry"} Cert #${statutoryResult.certificateNumber || "Verified"}`,
     });
-  } else if (statutoryResult.verified) {
+  } else if (statutoryResult.qrDetected) {
     badges.push({
-      label: statutoryResult.certificateNumber ? "e-Stamp Certificate Detected" : "Statutory Registry Reference",
-      status: "PASS",
-      details: statutoryResult.certificateNumber
-        ? `Cert #${statutoryResult.certificateNumber} (${statutoryResult.stampAmountPaid || "Duty Paid"})`
-        : `${statutoryResult.registryDomain || "Registry Record"} (${statutoryResult.stampAmountPaid || "Duty Paid"})`,
+      label: "QR Decoded (Unverified)",
+      status: "WARN",
+      evidenceState: "QR_DECODED",
+      details: `Decoded Cert #${statutoryResult.certificateNumber || "unknown"}. Live registry verification unavailable.`,
+    });
+  } else if (statutoryResult.certificateNumber) {
+    badges.push({
+      label: "Certificate Detected",
+      status: "WARN",
+      evidenceState: "CERTIFICATE_DETECTED",
+      details: `Text ref #${statutoryResult.certificateNumber}${statutoryResult.stampAmountPaid ? ` (${statutoryResult.stampAmountPaid})` : ""}. Registry verification unavailable.`,
     });
   } else {
     badges.push({
-      label: "e-Stamp QR Missing",
+      label: "Registry Evidence Missing",
       status: "WARN",
-      details: "No verifiable 2D barcode or digital e-Stamp header detected",
+      evidenceState: "REGISTRY_UNAVAILABLE",
+      details: "No verifiable e-Stamp QR or certificate number detected.",
     });
   }
 
-  // Badge 2: Image Compression Integrity
+  // Badge 2: Compression / Stream Indicator (explicitly NOT conclusive proof)
   if (forensicResult.tamperAlert) {
     badges.push({
-      label: "Image Compression Integrity",
+      label: "Compression Anomaly",
       status: "FAIL",
-      details: `Tamper alert: anomalous variance delta ${forensicResult.maxCompressionDiscrepancy || 35}`,
+      evidenceState: "POTENTIAL_TAMPERING",
+      details: `ELA variance spike (${forensicResult.maxCompressionDiscrepancy ?? "N/A"}) — risk indicator only, not conclusive proof of forgery.`,
     });
   } else if (forensicResult.sourceType === "DIGITAL_PDF") {
     badges.push({
-      label: "Document Stream Integrity",
+      label: "Document Stream Indicator",
       status: "PASS",
-      details: "Native digital vector PDF with uniform stream compression",
+      evidenceState: "INSUFFICIENT_EVIDENCE",
+      details: "Digital PDF structure intact (does not independently prove authenticity).",
     });
   } else {
     badges.push({
-      label: "Image Compression Integrity",
+      label: "ELA Compression Indicator",
       status: "PASS",
-      details: "Uniform ELA profile across document canvas",
+      evidenceState: "INSUFFICIENT_EVIDENCE",
+      details: "No localized ELA spike detected (indicator only, not conclusive proof).",
     });
   }
 
-  // Badge 3: Chronological Sequence
-  const isChrono = semanticResult.chronologyCheck?.isChronologicallySound !== false;
-  if (isChrono) {
-    const sDate = semanticResult.chronologyCheck?.stampPurchaseDate || "Stamp Date";
-    const eDate = semanticResult.chronologyCheck?.executionDate || "Signing Date";
+  // Badge 3: Chronological Sequence (NEVER default unknown to PASS!)
+  const chronoState = semanticResult.chronologyCheck?.isChronologicallySound;
+  if (chronoState === true) {
     badges.push({
       label: "Chronological Sequence",
       status: "PASS",
-      details: `Stamp (${sDate}) precedes Signing (${eDate})`,
+      details: `Stamp (${semanticResult.chronologyCheck.stampPurchaseDate || "found"}) precedes Signing (${semanticResult.chronologyCheck.executionDate || "found"})`,
     });
-  } else {
+  } else if (chronoState === false) {
     badges.push({
       label: "Chronological Sequence",
       status: "FAIL",
       details: semanticResult.chronologyCheck?.issue || "Stamp purchase date post-dates agreement execution",
     });
+  } else {
+    badges.push({
+      label: "Chronological Sequence",
+      status: "WARN",
+      evidenceState: "INSUFFICIENT_EVIDENCE",
+      details: semanticResult.chronologyCheck?.issue || "Insufficient date evidence to verify sequence.",
+    });
   }
 
-  // Badge 4: Witness & Execution Verification
-  const witnesses = semanticResult.executionHealth?.witnessCount ?? 0;
-  const bothSigned = semanticResult.executionHealth?.bothPartiesSigned !== false;
-
-  if (witnesses >= 2 && bothSigned) {
+  // Badge 4: Witness & Execution Evidence (NEVER default null to PASS!)
+  const witnesses = semanticResult.executionHealth?.witnessCount;
+  const bothSigned = semanticResult.executionHealth?.bothPartiesSigned;
+  if (witnesses === null || witnesses === undefined) {
+    badges.push({
+      label: "Witness Verification",
+      status: "WARN",
+      evidenceState: "INSUFFICIENT_EVIDENCE",
+      details: "Insufficient execution evidence to count witness attestations.",
+    });
+  } else if (witnesses >= 2 && bothSigned === true) {
     badges.push({
       label: "Witness Verification",
       status: "PASS",
-      details: `${witnesses} witnesses attested with bilateral execution recitals`,
+      details: `${witnesses} numbered witnesses detected alongside party recitals.`,
     });
   } else if (witnesses >= 1) {
     badges.push({
       label: "Witness Verification",
       status: "WARN",
-      details: `${witnesses} witness found, but Indian tenancy requires 2 independent witnesses`,
+      details: `${witnesses} witness found; 2 independent witnesses are typically required.`,
     });
   } else {
     badges.push({
       label: "Witness Verification",
       status: "FAIL",
-      details: "No witness attestations or execution recitals detected",
+      details: "No witness attestations confirmed in extracted text.",
     });
   }
 
-  // Aggregate Discrepancies and Flagged Issues
   const discrepancies = [];
   const flaggedIssues = [];
 
   if (forensicResult.tamperAlert) {
-    discrepancies.push("Localized compression variance anomaly indicates potential image or digit modification.");
+    discrepancies.push("Localized compression variance anomaly detected (indicator only — requires human review).");
   }
-  if (!statutoryResult.verified) {
-    flaggedIssues.push("Official e-Stamp certificate number or government registry barcode not found in document header.");
+  if (statutoryResult.registryVerified !== true) {
+    flaggedIssues.push("Independent live government registry verification is unavailable in this environment.");
   }
   if (forensicResult.sourceType === "COMPRESSED_SCAN_OR_MESSAGING_APP") {
-    flaggedIssues.push("EXIF/PDF metadata stripped (typical for WhatsApp/Telegram forwards).");
+    flaggedIssues.push("EXIF/PDF metadata stripped (common for mobile/messaging scans).");
   }
-  if (semanticResult.anomaliesDetected && semanticResult.anomaliesDetected.length > 0) {
+  if (Array.isArray(semanticResult.anomaliesDetected) && semanticResult.anomaliesDetected.length > 0) {
     discrepancies.push(...semanticResult.anomaliesDetected);
   }
 
   return {
     score: finalScore,
     verdict,
+    evidenceStates,
     badges,
     discrepancies,
     flaggedIssues,

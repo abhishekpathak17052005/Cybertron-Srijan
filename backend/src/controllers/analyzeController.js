@@ -4,7 +4,7 @@ import geminiService from "../services/geminiService.js";
 import vectorService from "../services/vectorService.js";
 import { generateActionToken } from "../utils/tokenGenerator.js";
 import TaskReminder from "../models/TaskReminder.js";
-import { scheduleTaskReminders } from "../config/agenda.js";
+import { scheduleTaskReminders, cancelTaskJobs } from "../config/agenda.js";
 import { isConnected } from "../config/db.js";
 import { runFullAuthenticityAudit } from "./authenticityController.js";
 import { registerMemoryTasks, purgeMemoryTasks } from "./taskController.js";
@@ -14,10 +14,10 @@ import { buildContractDigitalTwin, simulateExitScenario } from "../services/digi
 import { compareContractVersions } from "../services/contractDiffEngine.js";
 import { evaluateCompliance } from "../services/complianceEngine.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
+import { prepareTextForExternalAI, enforceImagePrivacyGate } from "../services/aiPrivacyLayer.js";
+import { deleteOwnerSessionHashes } from "../services/forensicMetadataService.js";
 import {
   computeSha256,
-  scanPromptInjection,
-  scanAndRedactPII,
   generateIntegrityReceipt,
   generatePurgeReceipt,
 } from "../services/securityScannerService.js";
@@ -70,6 +70,7 @@ export async function analyzeDocument(req, res, next) {
     const { mimetype, buffer } = req.file;
     const originalname = sanitizeFilename(req.file.originalname);
     const shouldRedactPii = req.body.redactPii !== "false" && req.body.redactPii !== false;
+    const allowUnredactedImageAI = req.body.allowUnredactedImageAI === "true" || req.body.allowUnredactedImageAI === true;
 
     // 0. Magic-byte signature validation (blocks spoofed executables / polyglot files)
     const validation = validateFileMagicBytes(buffer, mimetype, originalname);
@@ -92,10 +93,28 @@ export async function analyzeDocument(req, res, next) {
     // 1. In-memory content extraction
     const extraction = await extractDocumentContent(buffer, mimetype, originalname);
 
-    // 1b. AI Security Shield: Prompt-Injection scan + Pre-LLM PII Redaction
-    const injectionScan = scanPromptInjection(extraction.text || "");
-    const piiScan = scanAndRedactPII(injectionScan.sanitizedText, { redact: shouldRedactPii });
-    const safeTextForLlm = piiScan.redactedText;
+    // 1b. AI Security Shield: Prompt-Injection scan + Centralized Privacy Layer (LL-001)
+    const privacyPrep = prepareTextForExternalAI(extraction.text || "", {
+      redactPii: shouldRedactPii,
+    });
+    const safeTextForLlm = privacyPrep.safeText;
+    const injectionScan = privacyPrep.injectionScan;
+    const piiScan = privacyPrep.piiScan;
+
+    // Block raw unredacted image transmission to external vision AI when PII protection is enabled
+    const imageGate = enforceImagePrivacyGate({
+      isImage: extraction.isImage,
+      redactPii: shouldRedactPii,
+      allowUnredactedImageAI,
+    });
+    if (!imageGate.allowed) {
+      req.file.buffer = null;
+      return res.status(422).json({
+        success: false,
+        code: "IMAGE_REDACTION_REQUIRED",
+        error: imageGate.reason,
+      });
+    }
 
     // 2. Intelligence extraction via Gemini + Authenticity Forensic Audit in parallel
     const [report, authenticityAudit] = await Promise.all([
@@ -111,9 +130,10 @@ export async function analyzeDocument(req, res, next) {
         buffer,
         mimetype,
         originalname,
-        text: injectionScan.sanitizedText,
+        text: safeTextForLlm,
         sessionId,
         ownerId,
+        redactPii: shouldRedactPii,
       }),
     ]);
 
@@ -416,14 +436,28 @@ export async function purgeDocumentSession(req, res) {
   }
 
   const clearedStores = [];
+  const failedStores = [];
+
+  // Capture linked task IDs before removal so we can cancel scheduled Agenda jobs
+  const sessionTasks = Array.isArray(existing.tasks) ? existing.tasks : [];
+  const taskIdsToCancel = sessionTasks
+    .map((t) => (t?._id ? t._id.toString() : t?.id))
+    .filter(Boolean);
+
   if (sessionCache.delete(sessionId)) clearedStores.push("sessionCache");
   if (vectorService.deleteSessionClauses(sessionId)) clearedStores.push("vectorCache");
   const removedTasks = purgeMemoryTasks(sessionId);
   if (removedTasks > 0) clearedStores.push(`memoryTasks(${removedTasks})`);
+  const removedHashes = deleteOwnerSessionHashes(userId, sessionId);
+  if (removedHashes > 0) clearedStores.push(`hashRegistry(${removedHashes})`);
   if (documentSessionService.deleteSession(sessionId)) clearedStores.push("documentSession");
 
   if (isConnected()) {
     try {
+      const dbTasks = await TaskReminder.find({ sessionId, ownerId: userId }).select("_id").lean();
+      for (const dt of dbTasks) {
+        if (dt?._id) taskIdsToCancel.push(dt._id.toString());
+      }
       await Promise.all([
         VectorClause.deleteMany({ sessionId, ownerId: userId }),
         TaskReminder.deleteMany({ sessionId, ownerId: userId }),
@@ -431,13 +465,37 @@ export async function purgeDocumentSession(req, res) {
       ]);
       clearedStores.push("mongodb");
     } catch (err) {
-      console.warn("⚠️ [Purge] MongoDB cleanup notice:", err.message);
+      console.warn("⚠️ [Purge] MongoDB cleanup failed:", err.message);
+      failedStores.push("mongodb");
     }
+
+    for (const taskId of new Set(taskIdsToCancel)) {
+      try {
+        await cancelTaskJobs(taskId);
+      } catch (err) {
+        console.warn("⚠️ [Purge] Agenda job cancel failed:", err.message);
+        if (!failedStores.includes("agenda")) failedStores.push("agenda");
+      }
+    }
+    if (!failedStores.includes("agenda") && taskIdsToCancel.length > 0) {
+      clearedStores.push(`agenda(${new Set(taskIdsToCancel).size})`);
+    }
+  }
+
+  // Never issue a successful purge receipt if any required deletion failed (LL-010)
+  if (failedStores.length > 0) {
+    return res.status(207).json({
+      success: false,
+      partialFailure: true,
+      error: "Session purge encountered partial failures. No completed purge receipt was issued.",
+      clearedStores,
+      failedStores,
+    });
   }
 
   const receipt = generatePurgeReceipt(sessionId, clearedStores);
   console.log(`🧹 [Purge] Session ${sessionId} purged by owner (${clearedStores.join(", ") || "none"})`);
-  return res.status(200).json({ success: true, receipt });
+  return res.status(200).json({ success: true, receipt, clearedStores });
 }
 
 /**
@@ -454,7 +512,7 @@ export function _resetSessionCache() {
 export async function simulateDocumentScenario(req, res) {
   const { sessionId } = req.params;
   const userId = req.user.id;
-  const { noticeDaysProvided = 0, exitMode = "early" } = req.body || {};
+  const { noticeDaysProvided = 0, exitMode = "early", explicitWaiver = false } = req.body || {};
 
   const doc = documentSessionService.getSession(sessionId);
   if (!doc) {
@@ -488,6 +546,7 @@ export async function simulateDocumentScenario(req, res) {
   const simulation = simulateExitScenario(twin, {
     noticeDaysProvided: parsedDays,
     exitMode: safeMode,
+    explicitWaiver: Boolean(explicitWaiver),
   });
 
   return res.status(200).json({
