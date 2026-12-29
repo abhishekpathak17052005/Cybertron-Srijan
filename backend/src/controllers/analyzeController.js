@@ -11,6 +11,7 @@ import { registerMemoryTasks, purgeMemoryTasks } from "./taskController.js";
 import documentSessionService from "../services/documentSessionService.js";
 import { verifyClauseEvidence } from "../services/evidenceEngine.js";
 import { buildContractDigitalTwin, simulateExitScenario } from "../services/digitalTwinEngine.js";
+import { compareContractVersions } from "../services/contractDiffEngine.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import {
   computeSha256,
@@ -486,11 +487,55 @@ export async function simulateDocumentScenario(req, res) {
   });
 }
 
+/**
+ * POST /api/documents/compare
+ * Owner-scoped Contract Version Comparison (v1 vs v2).
+ */
+export async function compareDocuments(req, res) {
+  const userId = req.user.id;
+  const { sessionIdA, sessionIdB } = req.body || {};
+
+  if (!sessionIdA || !sessionIdB || typeof sessionIdA !== "string" || typeof sessionIdB !== "string") {
+    return res.status(400).json({
+      success: false,
+      error: "Both sessionIdA and sessionIdB are required.",
+    });
+  }
+
+  if (sessionIdA === sessionIdB) {
+    return res.status(400).json({
+      success: false,
+      error: "Please select two different document sessions to compare.",
+    });
+  }
+
+  const docA = documentSessionService.getSession(sessionIdA);
+  const docB = documentSessionService.getSession(sessionIdB);
+
+  if (!docA || !docB) {
+    return res.status(404).json({
+      success: false,
+      error: "One or both document sessions were not found or have expired.",
+    });
+  }
+
+  if (docA.ownerId !== userId || docB.ownerId !== userId) {
+    return res.status(403).json({
+      success: false,
+      error: "Forbidden: You can only compare documents owned by your account.",
+    });
+  }
+
+  const comparison = compareContractVersions(docA, docB);
+  return res.status(200).json({ success: true, comparison });
+}
+
 export default {
   listDocumentSessions,
   analyzeDocument,
   getDocumentSession,
   purgeDocumentSession,
   simulateDocumentScenario,
+  compareDocuments,
   _resetSessionCache,
 };

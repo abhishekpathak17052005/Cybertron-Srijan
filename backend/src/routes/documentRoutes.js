@@ -6,6 +6,7 @@ import {
   getDocumentSession,
   purgeDocumentSession,
   simulateDocumentScenario,
+  compareDocuments,
   listDocumentSessions,
 } from "../controllers/analyzeController.js";
 import { verifyAuthenticity } from "../controllers/authenticityController.js";
@@ -23,6 +24,9 @@ router.post("/analyze", uploadMemory.single("file"), analyzeDocument);
 
 // Dedicated document authenticity and forensic verification
 router.post("/verify-authenticity", uploadMemory.single("file"), verifyAuthenticity);
+
+// Contract Version Comparison (ownership enforced on both sessions)
+router.post("/compare", compareDocuments);
 
 // Fetch session data (ownership enforced)
 router.get("/:sessionId", getDocumentSession);
