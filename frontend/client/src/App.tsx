@@ -23,6 +23,7 @@ import Home from "./pages/Home";
 import Landing from "./pages/Landing";
 import Reminders from "./pages/Reminders";
 import Settings from "./pages/Settings";
+import ErrorBoundary from "./components/ErrorBoundary";
 import { DocumentProvider, useDocument } from "./contexts/DocumentContext";
 import { AUTH_TOKEN_KEY, AUTH_USER_KEY, clearClientSession, fetchCurrentUser, logoutAccount } from "./services/api";
 
@@ -342,8 +343,10 @@ function AppContent() {
 
 export default function App() {
   return (
-    <DocumentProvider>
-      <AppContent />
-    </DocumentProvider>
+    <ErrorBoundary>
+      <DocumentProvider>
+        <AppContent />
+      </DocumentProvider>
+    </ErrorBoundary>
   );
 }

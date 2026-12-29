@@ -143,7 +143,7 @@ export default function Home({ onUpload }: HomeProps) {
     const list = documentData.financialLedger?.contingentLiabilities || [];
     let sum = 0;
     list.forEach((item) => {
-      const match = item.amount.replace(/[^0-9]/g, "");
+      const match = String(item?.amount ?? "").replace(/[^0-9]/g, "");
       if (match) sum += parseInt(match, 10);
     });
     return sum;
@@ -199,7 +199,7 @@ export default function Home({ onUpload }: HomeProps) {
     const list = documentData.financialLedger?.fixedCommitments || [];
     let sum = 0;
     list.forEach((item) => {
-      const match = item.amount.replace(/[^0-9]/g, "");
+      const match = String(item?.amount ?? "").replace(/[^0-9]/g, "");
       if (match) sum += parseInt(match, 10);
     });
     return sum > 0 ? `₹${sum.toLocaleString("en-IN")}` : "₹0";
@@ -209,7 +209,7 @@ export default function Home({ onUpload }: HomeProps) {
     const list = documentData.financialLedger?.contingentLiabilities || [];
     let sum = 0;
     list.forEach((item) => {
-      const match = item.amount.replace(/[^0-9]/g, "");
+      const match = String(item?.amount ?? "").replace(/[^0-9]/g, "");
       if (match) sum += parseInt(match, 10);
     });
     return sum > 0 ? `₹${sum.toLocaleString("en-IN")}` : "₹0";
