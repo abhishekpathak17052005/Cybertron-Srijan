@@ -12,6 +12,7 @@ import documentSessionService from "../services/documentSessionService.js";
 import { verifyClauseEvidence } from "../services/evidenceEngine.js";
 import { buildContractDigitalTwin, simulateExitScenario } from "../services/digitalTwinEngine.js";
 import { compareContractVersions } from "../services/contractDiffEngine.js";
+import { evaluateCompliance } from "../services/complianceEngine.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import {
   computeSha256,
@@ -130,6 +131,13 @@ export async function analyzeDocument(req, res, next) {
     const digitalTwin = buildContractDigitalTwin(verifiedClauses, {
       documentType: report.documentType,
       documentName: originalname,
+    });
+
+    // 2d. Phase 7 Jurisdiction-Aware Compliance Checklist
+    const complianceReport = evaluateCompliance({
+      documentType: report.documentType,
+      clauses: verifiedClauses,
+      jurisdiction: req.body.jurisdiction || "IN",
     });
 
     // Merge typed conflict/override reasoning edges into DAG
@@ -264,6 +272,7 @@ export async function analyzeDocument(req, res, next) {
       securityReport,
       evidenceSummary,
       digitalTwin,
+      complianceReport,
       pageBoundariesVerified: Boolean(extraction.pageBoundariesVerified),
       extractionMethod: extraction.extractionMethod || "unknown",
       summary: {
@@ -326,6 +335,7 @@ export async function analyzeDocument(req, res, next) {
       isImage: Boolean(extraction.isImage),
       evidenceSummary,
       digitalTwin,
+      complianceReport,
       summary: responsePayload.summary,
       financialLedger: responsePayload.financialLedger,
       obligations: responsePayload.obligations,

@@ -64,6 +64,7 @@ export function registerSession(sessionId, sessionData, { ttlMs = DEFAULT_TTL_MS
     isImage: Boolean(sessionData.isImage),
     evidenceSummary: sessionData.evidenceSummary || null,
     digitalTwin: sessionData.digitalTwin || null,
+    complianceReport: sessionData.complianceReport || null,
     summary: sessionData.summary || {},
     financialLedger: sessionData.financialLedger || { fixedCommitments: [], contingentLiabilities: [] },
     obligations: sessionData.obligations || { user: [], counterparty: [] },
