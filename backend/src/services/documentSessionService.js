@@ -71,6 +71,8 @@ export function registerSession(sessionId, sessionData, { ttlMs = DEFAULT_TTL_MS
     clauses: sessionData.clauses || [],
     dag: sessionData.dag || { nodes: [], edges: [] },
     tasks: sessionData.tasks || [],
+    purgeIncomplete: Boolean(sessionData.purgeIncomplete),
+    pendingFailedStores: Array.isArray(sessionData.pendingFailedStores) ? sessionData.pendingFailedStores : [],
     createdAt: new Date(now).toISOString(),
     expiresAt: now + ttlMs,
   };

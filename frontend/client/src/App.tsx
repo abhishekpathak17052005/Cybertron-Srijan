@@ -34,6 +34,7 @@ import Negotiation from "./pages/Negotiation";
 import Reminders from "./pages/Reminders";
 import Settings from "./pages/Settings";
 import ErrorBoundary from "./components/ErrorBoundary";
+import IngestionWorkflowAnimation from "./components/IngestionWorkflowAnimation";
 import { DocumentProvider, useDocument } from "./contexts/DocumentContext";
 import { AUTH_TOKEN_KEY, AUTH_USER_KEY, clearClientSession, fetchCurrentUser, logoutAccount } from "./services/api";
 
@@ -48,7 +49,7 @@ const navItems = [
   { label: "Negotiation", icon: PenLine },
 ];
 
-const AUTH_ENABLED = true; // Enforced by default (Phase 10 security gate)
+const AUTH_ENABLED = import.meta.env.VITE_AUTH_DISABLED !== "true"; // Enforced by default; disabled only via local VITE_AUTH_DISABLED=true
 
 const DEFAULT_GUEST_PROFILE = {
   id: "local_guest",
@@ -66,6 +67,7 @@ function AppContent() {
     tasks,
     uploadDocument,
     loadSession,
+    clearActiveDocumentState,
   } = useDocument();
 
   const [compareIds, setCompareIds] = useState<{ a: string; b: string }>({ a: "", b: "" });
@@ -189,6 +191,7 @@ function AppContent() {
     : "LL";
 
   const handleAuthLogin = (user: { id?: string; name: string; email: string }) => {
+    clearActiveDocumentState();
     setUserProfile(user);
     setRecipientEmail(user.email || "");
     setCurrentPath("/workspace");
@@ -198,6 +201,7 @@ function AppContent() {
 
   const handleLogout = async () => {
     await logoutAccount();
+    clearActiveDocumentState();
     setUserProfile(null);
     setCurrentPath("/login");
     window.history.pushState({}, "", "/login");
@@ -355,13 +359,13 @@ function AppContent() {
             <h2 id="upload-title">Bring a contract into focus.</h2>
             <p>Drop a PDF, DOCX, or image here. Your document stays strictly in RAM buffer and is automatically purged after the session.</p>
             <input type="file" ref={fileInputRef} className="file-input" accept=".pdf,.docx,.doc,.png,.jpg,.jpeg,.txt" onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)} />
-            <button type="button" className={`dropzone ${isDragOver ? "dragover" : ""}`} onDragOver={(event) => { event.preventDefault(); setIsDragOver(true); }} onDragLeave={() => setIsDragOver(false)} onDrop={handleDrop} onClick={() => !isAnalyzing && fileInputRef.current?.click()}>
+            <button type="button" className={`dropzone ${isDragOver ? "dragover" : ""}`} style={isAnalyzing ? { cursor: "default", padding: "18px 20px", alignItems: "stretch" } : undefined} onDragOver={(event) => { event.preventDefault(); setIsDragOver(true); }} onDragLeave={() => setIsDragOver(false)} onDrop={handleDrop} onClick={() => !isAnalyzing && fileInputRef.current?.click()}>
               {isAnalyzing ? (
-                <>
-                  <Loader2 size={32} className="animate-spin" />
-                  <strong>{uploadStage || "Processing..."}</strong>
-                  <span>{uploadProgress}% complete · Zero persistent file storage</span>
-                </>
+                <IngestionWorkflowAnimation
+                  progress={uploadProgress}
+                  stageLabel={uploadStage || "Processing..."}
+                  fileName={selectedFile?.name}
+                />
               ) : selectedFile ? (
                 <>
                   <CheckCircle2 size={30} className="upload-success" />

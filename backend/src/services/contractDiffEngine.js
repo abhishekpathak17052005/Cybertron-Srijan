@@ -9,6 +9,7 @@
  */
 
 import { buildContractDigitalTwin } from "./digitalTwinEngine.js";
+import { buildEvidenceEnvelope } from "./evidenceReliabilityLayer.js";
 
 function normalizeKey(value = "") {
   return String(value).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
@@ -69,9 +70,11 @@ export function compareContractVersions(docA, docB, { userParty = "neutral" } = 
     );
     let renumbered = false;
 
-    // 2. Secondary match by title + content similarity (handles renumbered/reordered clauses!)
+    // 2. Secondary match by title + content similarity (handles renumbered/reordered & detects ambiguous duplicate matches!)
+    let ambiguousMatch = false;
     if (matchIdx === -1) {
       let bestScore = 0;
+      let secondBestScore = 0;
       let bestIdx = -1;
       for (let idx = 0; idx < clausesB.length; idx++) {
         if (matchedBIndices.has(idx)) continue;
@@ -79,14 +82,22 @@ export function compareContractVersions(docA, docB, { userParty = "neutral" } = 
         const titleSim = computeSimilarity(cA.title || "", cB.title || "");
         const textSim = computeSimilarity(textA, cB.clauseText || cB.text || "");
         const combined = Math.max(textSim, titleSim * 0.45 + textSim * 0.55);
-        if (combined >= 0.45 && combined > bestScore) {
-          bestScore = combined;
-          bestIdx = idx;
+        if (combined >= 0.45) {
+          if (combined > bestScore) {
+            secondBestScore = bestScore;
+            bestScore = combined;
+            bestIdx = idx;
+          } else if (combined > secondBestScore) {
+            secondBestScore = combined;
+          }
         }
       }
       if (bestIdx !== -1) {
         matchIdx = bestIdx;
         renumbered = true;
+        if (secondBestScore >= 0.45 && bestScore - secondBestScore <= 0.1) {
+          ambiguousMatch = true;
+        }
       }
     }
 
@@ -123,6 +134,7 @@ export function compareContractVersions(docA, docB, { userParty = "neutral" } = 
           beforeClauseId: cA.clauseId || cA.id,
           afterClauseId: cB.clauseId || cB.id,
           renumbered,
+          ambiguousMatch,
           title: cB.title || cA.title,
           category: cB.category || cA.category || "General",
           status: "MODIFIED",
@@ -133,6 +145,17 @@ export function compareContractVersions(docA, docB, { userParty = "neutral" } = 
           pageAfter: cB.pageNumber ?? cB.page ?? null,
           evidenceBefore: cA.evidence?.status || "UNVERIFIED",
           evidenceAfter: cB.evidence?.status || "UNVERIFIED",
+          reliability: buildEvidenceEnvelope({
+            conclusion: `${cB.title || cA.title} text changed between baseline and revised version.`,
+            clauseRef: cB.clauseId || cB.id,
+            sourceExcerpt: textB,
+            page: cB.pageNumber ?? cB.page ?? null,
+            pageVerified: Boolean(cB.evidence?.pageVerified),
+            rawStatus: ambiguousMatch ? "INFERRED" : (cB.evidence?.status || "UNVERIFIED"),
+            uncertaintyReason: ambiguousMatch
+              ? "Multiple similar clauses detected in revised version; verify clause pairing manually."
+              : null,
+          }),
           riskBefore: cA.riskLevel || cA.risk || "LOW",
           riskAfter: cB.riskLevel || cB.risk || "LOW",
         });

@@ -13,6 +13,7 @@ import { verifyClauseEvidence } from "../services/evidenceEngine.js";
 import { buildContractDigitalTwin, simulateExitScenario } from "../services/digitalTwinEngine.js";
 import { compareContractVersions } from "../services/contractDiffEngine.js";
 import { evaluateCompliance } from "../services/complianceEngine.js";
+import { buildEvidenceEnvelope } from "../services/evidenceReliabilityLayer.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import { prepareTextForExternalAI, enforceImagePrivacyGate } from "../services/aiPrivacyLayer.js";
 import { deleteOwnerSessionHashes } from "../services/forensicMetadataService.js";
@@ -409,6 +410,15 @@ export async function getDocumentSession(req, res) {
     });
   }
 
+  if (doc.purgeIncomplete) {
+    return res.status(409).json({
+      success: false,
+      code: "PURGE_INCOMPLETE",
+      error: "This session is partially purged and cannot be reopened. Retry purge to complete deletion.",
+      pendingFailedStores: doc.pendingFailedStores || [],
+    });
+  }
+
   return res.json({ success: true, ...doc });
 }
 
@@ -543,6 +553,14 @@ export async function simulateDocumentScenario(req, res) {
     });
   }
 
+  if (doc.purgeIncomplete) {
+    return res.status(409).json({
+      success: false,
+      code: "PURGE_INCOMPLETE",
+      error: "Cannot simulate scenarios on a partially purged session.",
+    });
+  }
+
   const parsedDays = Number(noticeDaysProvided);
   if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 365) {
     return res.status(400).json({
@@ -621,6 +639,14 @@ export async function compareDocuments(req, res) {
     });
   }
 
+  if (docA.purgeIncomplete || docB.purgeIncomplete) {
+    return res.status(409).json({
+      success: false,
+      code: "PURGE_INCOMPLETE",
+      error: "Cannot compare a partially purged session. Complete deletion first.",
+    });
+  }
+
   const safeParty = ["tenant", "landlord", "counterparty", "neutral"].includes(userParty) ? userParty : "neutral";
   const comparison = compareContractVersions(docA, docB, { userParty: safeParty });
   return res.status(200).json({ success: true, comparison });
@@ -644,6 +670,13 @@ export async function evaluateSessionCompliance(req, res) {
   }
   if (doc.ownerId !== userId) {
     return res.status(403).json({ success: false, error: "Forbidden: You do not have access to this session." });
+  }
+  if (doc.purgeIncomplete) {
+    return res.status(409).json({
+      success: false,
+      code: "PURGE_INCOMPLETE",
+      error: "Cannot evaluate compliance on a partially purged session.",
+    });
   }
 
   const compliance = evaluateCompliance({
@@ -676,6 +709,13 @@ export async function generateNegotiationDraft(req, res) {
   if (doc.ownerId !== userId) {
     return res.status(403).json({ success: false, error: "Forbidden: You do not have access to this session." });
   }
+  if (doc.purgeIncomplete) {
+    return res.status(409).json({
+      success: false,
+      code: "PURGE_INCOMPLETE",
+      error: "Cannot evaluate compliance on a partially purged session.",
+    });
+  }
 
   const clauses = Array.isArray(doc.clauses) ? doc.clauses : [];
   const target = clauses.find((c) => (c.clauseId || c.id) === clauseId);
@@ -688,26 +728,32 @@ export async function generateNegotiationDraft(req, res) {
     ? role
     : "tenant";
 
-  // Build deterministic hypothetical alternative when user doesn't supply custom wording
+  // Build party-aware deterministic hypothetical alternative when user doesn't supply custom wording
+  const isCounterpartyRole = safeRole === "landlord" || safeRole === "counterparty" || safeRole === "vendor";
   let proposedText = String(customProposedText || "").trim();
   const concernPoints = [];
   if (!proposedText) {
     proposedText = originalText;
-    if (/\b(90|120)\s+days?\b/i.test(originalText)) {
-      proposedText = proposedText.replace(/\b(90|120)\s+days?\b/gi, "30 days");
-      concernPoints.push("Long notice period reduces exit flexibility and increases lock-in exposure.");
-    }
-    if (/(non-?refundable|forfeit)/i.test(originalText)) {
-      proposedText = `${proposedText} Notwithstanding the foregoing, unearned deposits shall be refunded pro-rata within 30 days after deducting documented actual damages.`;
-      concernPoints.push("Unconditional forfeiture or non-refundable language exposes you to disproportionate loss.");
-    }
-    if (/(penalty|liquidated\s+damages)/i.test(originalText)) {
-      proposedText = `${proposedText} Any early-exit fee shall be capped at actual documented loss or one month's fee, whichever is lower, and waived upon providing agreed notice.`;
-      concernPoints.push("Fixed penalty terms may trigger regardless of actual loss.");
-    }
-    if (proposedText === originalText) {
-      proposedText = `${originalText} Both parties agree that this provision shall operate mutually, reasonably, and subject to written notice and documented justification.`;
-      concernPoints.push("Clause contains broad or one-sided operational language that benefits from mutual reciprocity.");
+    if (isCounterpartyRole) {
+      proposedText = `${originalText} Payment or notice obligations under this clause shall remain enforceable upon written breach notification with a reasonable cure window of 7 days.`;
+      concernPoints.push("Draft protects counterparty enforcement certainty while adding a clear written cure step.");
+    } else {
+      if (/\b(90|120)\s+days?\b/i.test(originalText)) {
+        proposedText = proposedText.replace(/\b(90|120)\s+days?\b/gi, "30 days");
+        concernPoints.push("Long notice period reduces exit flexibility and increases lock-in exposure.");
+      }
+      if (/(non-?refundable|forfeit)/i.test(originalText)) {
+        proposedText = `${proposedText} Notwithstanding the foregoing, unearned deposits shall be refunded pro-rata within 30 days after deducting documented actual damages.`;
+        concernPoints.push("Unconditional forfeiture or non-refundable language exposes you to disproportionate loss.");
+      }
+      if (/(penalty|liquidated\s+damages)/i.test(originalText)) {
+        proposedText = `${proposedText} Any early-exit fee shall be capped at actual documented loss or one month's fee, whichever is lower, and waived upon providing agreed notice.`;
+        concernPoints.push("Fixed penalty terms may trigger regardless of actual loss.");
+      }
+      if (proposedText === originalText) {
+        proposedText = `${originalText} Both parties agree that this provision shall operate mutually, reasonably, and subject to written notice and documented justification.`;
+        concernPoints.push("Clause contains broad or one-sided operational language that benefits from mutual reciprocity.");
+      }
     }
   } else {
     concernPoints.push("User-customized hypothetical wording evaluated against current Digital Twin rules.");
@@ -749,6 +795,15 @@ export async function generateNegotiationDraft(req, res) {
         forCounterparty: "May request a longer notice window or documented damage carve-out in exchange.",
       },
       affectedDependentClauses,
+      reliability: buildEvidenceEnvelope({
+        conclusion: `Hypothetical negotiation alternative for ${clauseId} (${safeRole} perspective).`,
+        clauseRef: target.clauseId || target.id,
+        sourceExcerpt: originalText,
+        page: target.evidence?.verifiedPage ?? target.pageNumber ?? null,
+        pageVerified: Boolean(target.evidence?.pageVerified),
+        rawStatus: "INFERRED",
+        uncertaintyReason: "Hypothetical redline draft only — review with qualified legal counsel before proposing or signing.",
+      }),
       talkingPoints: [
         `Could we align ${clauseId} around mutual notice and documented actual loss rather than a flat penalty?`,
         "Please confirm whether any other clauses override or duplicate this provision.",

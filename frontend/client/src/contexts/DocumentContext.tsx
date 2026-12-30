@@ -268,6 +268,7 @@ export interface DocumentContextType {
   tasks: TaskItem[];
   uploadDocument: (file: File, email?: string, redactPii?: boolean, allowUnredactedImageAI?: boolean) => Promise<boolean>;
   loadSession: (targetSessionId: string) => Promise<boolean>;
+  clearActiveDocumentState: () => void;
   purgeCurrentSession: () => Promise<PurgeResult>;
   verifyDocumentAuthenticity: (file: File) => Promise<AuthenticityAudit | null>;
   askCopilot: (question: string) => Promise<{
@@ -302,8 +303,25 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const cached = sessionStorage.getItem("legallens_active_doc");
     if (cached) {
       try {
-        return JSON.parse(cached);
-      } catch {}
+        const parsed = JSON.parse(cached);
+        // Validate expiry & active session owner before restoring cached document (Phase 11 Task 1)
+        const expiresAtMs = parsed?.expiresAt ? new Date(parsed.expiresAt).getTime() : null;
+        if (expiresAtMs && Date.now() >= expiresAtMs) {
+          sessionStorage.removeItem("legallens_active_doc");
+          return emptyDocumentData;
+        }
+        const savedUserRaw = localStorage.getItem("legallens_user");
+        if (savedUserRaw && parsed?.ownerId) {
+          const savedUser = JSON.parse(savedUserRaw);
+          if (savedUser?.id && parsed.ownerId !== savedUser.id) {
+            sessionStorage.removeItem("legallens_active_doc");
+            return emptyDocumentData;
+          }
+        }
+        return parsed;
+      } catch {
+        sessionStorage.removeItem("legallens_active_doc");
+      }
     }
     return emptyDocumentData;
   });
@@ -468,6 +486,13 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const clearActiveDocumentState = () => {
+    sessionStorage.removeItem("legallens_active_doc");
+    setDocumentData(emptyDocumentData);
+    setSessionId("");
+    setTasks([]);
+  };
+
   const purgeCurrentSession = async (): Promise<PurgeResult> => {
     const activeId = sessionId;
     if (!activeId) {
@@ -555,6 +580,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         tasks,
         uploadDocument,
         loadSession,
+        clearActiveDocumentState,
         verifyDocumentAuthenticity,
         purgeCurrentSession,
         askCopilot,

@@ -5,6 +5,8 @@
  * Clearly distinguishes evidence-backed observations from legal advice.
  */
 
+import { buildEvidenceEnvelope } from "./evidenceReliabilityLayer.js";
+
 function detectCategory(documentType = "", clauses = []) {
   const combined = `${documentType} ${clauses.map((c) => `${c.title || ""} ${c.category || ""}`).join(" ")}`.toLowerCase();
   if (/(marksheet|certificate|leaving|transcript|aadhaar|pan card|passport|invoice|receipt)/.test(combined)) {
@@ -228,7 +230,18 @@ export function evaluateCompliance({ documentType = "", clauses = [], jurisdicti
       finding,
       requiresLegalReview,
       matchedClauseId: matched ? (matched.clauseId || matched.id) : null,
+      evidenceBasis: "KEYWORD_RULE_MATCH",
+      effectiveDateVerified: false,
       evidenceNote: "Checklist matching detects clause presence/keywords only; it does not certify legal compliance.",
+      reliability: buildEvidenceEnvelope({
+        conclusion: finding,
+        clauseRef: matched ? (matched.clauseId || matched.id) : null,
+        sourceExcerpt: matched ? (matched.clauseText || matched.text || null) : null,
+        page: matched ? (matched.evidence?.verifiedPage ?? matched.pageNumber ?? null) : null,
+        pageVerified: Boolean(matched?.evidence?.pageVerified),
+        rawStatus: complianceStatus === "CHECK_SATISFIED" ? "CHECK_SATISFIED" : complianceStatus,
+        uncertaintyReason: "Keyword-based checklist match only; substantive legal compliance requires advocate review.",
+      }),
     };
   });
 
