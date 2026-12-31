@@ -8,7 +8,8 @@
 import { nanoid } from "nanoid";
 import documentSessionService from "./documentSessionService.js";
 
-const MAX_COLLECTIONS = 50;
+const MAX_COLLECTIONS = 100;
+const MAX_COLLECTIONS_PER_OWNER = 10;
 const MAX_DOCS_PER_COLLECTION = 15;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -37,10 +38,19 @@ export function createCollection({ ownerId, name, documents = [], ttlMs = DEFAUL
   if (!ownerId) throw Object.assign(new Error("Authenticated ownerId is required."), { statusCode: 401 });
   cleanupExpiredCollections();
 
-  while (collections.size >= MAX_COLLECTIONS) {
-    const oldest = collections.keys().next().value;
-    if (oldest) collections.delete(oldest);
-    else break;
+  // LL-038: Per-owner cap so one user cannot evict unrelated users' collections
+  const ownerCollections = [];
+  for (const [id, col] of collections.entries()) {
+    if (col.ownerId === ownerId) ownerCollections.push(id);
+  }
+  while (ownerCollections.length >= MAX_COLLECTIONS_PER_OWNER) {
+    const oldestOwned = ownerCollections.shift();
+    if (oldestOwned) collections.delete(oldestOwned);
+  }
+  if (collections.size >= MAX_COLLECTIONS) {
+    throw Object.assign(new Error("Collection capacity reached. Delete unused collections and retry."), {
+      statusCode: 429,
+    });
   }
 
   const safeName = String(name || "Untitled Collection").trim().slice(0, 120);

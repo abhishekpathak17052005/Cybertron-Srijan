@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Download, Loader2, PenLine, Printer, RotateCcw, X } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
 import { requestNegotiationDraft, requestNegotiationPlaybook } from "../services/api";
@@ -32,13 +32,17 @@ export default function Negotiation({ onUpload }: { onUpload: () => void }) {
   const [draft, setDraft] = useState<any | null>(null);
   const [acceptedDrafts, setAcceptedDrafts] = useState<any[]>([]);
   const [history, setHistory] = useState<any[][]>([]);
+  const [impactStale, setImpactStale] = useState(false);
+  const reqIdRef = useRef(0);
 
   // LL-030: Scope negotiation drafts, draft text & undo history strictly to originating sessionId
   useEffect(() => {
+    reqIdRef.current += 1;
     setDraft(null);
     setAcceptedDrafts([]);
     setHistory([]);
     setCustomText("");
+    setImpactStale(false);
     setError(null);
     setSelectedClauseId(documentData.clauses?.[0]?.clauseId || documentData.clauses?.[0]?.id || "");
   }, [documentData.sessionId]);
@@ -70,6 +74,7 @@ export default function Negotiation({ onUpload }: { onUpload: () => void }) {
     const cid = selectedClauseId || clauses[0]?.clauseId || clauses[0]?.id;
     if (!cid) return;
     const activeStrategy = overrideStrategy || strategy;
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -80,14 +85,17 @@ export default function Negotiation({ onUpload }: { onUpload: () => void }) {
         customProposedText: customText.trim() || undefined,
         amendments: acceptedDrafts.map((d) => ({ clauseId: d.clauseId, proposedText: d.proposedText })),
       });
+      if (reqId !== reqIdRef.current) return;
       if (res?.success) {
         setDraft(res.draft);
         setStrategy(activeStrategy);
+        setImpactStale(false);
       }
     } catch (err: any) {
+      if (reqId !== reqIdRef.current) return;
       setError(err?.response?.data?.error || "Unable to generate negotiation draft.");
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   };
 
@@ -219,16 +227,21 @@ export default function Negotiation({ onUpload }: { onUpload: () => void }) {
                   key={key}
                   className={strategy === key ? "lime-button" : "ghost-button"}
                   style={{ padding: "6px 12px", fontSize: "12px" }}
-                  onClick={() => { setStrategy(key); setCustomText(""); }}
+                  onClick={() => { setStrategy(key); setCustomText(""); setImpactStale(true); }}
                 >
                   {draft.alternatives?.[key]?.label || key.replace(/_/g, " ")}
                 </button>
               ))}
             </div>
             <div style={{ display: "flex", gap: "8px" }}>
-              <button className="lime-button" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={acceptDraft}>
+              <button className="lime-button" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={acceptDraft} disabled={impactStale || loading}>
                 <Check size={13} /> Add to draft
               </button>
+              {impactStale && (
+                <button className="secondary-button" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={() => generateDraft()} disabled={loading}>
+                  Recalculate impact
+                </button>
+              )}
               <button className="secondary-button" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={rejectDraft}>
                 <X size={13} /> Reject
               </button>
@@ -255,7 +268,7 @@ export default function Negotiation({ onUpload }: { onUpload: () => void }) {
             <textarea
               rows={2}
               value={customText}
-              onChange={(e) => setCustomText(e.target.value)}
+              onChange={(e) => { setCustomText(e.target.value); setImpactStale(true); }}
               placeholder="Override selected strategy with your own draft wording..."
               style={{ width: "100%", marginTop: "6px", padding: "9px 12px", borderRadius: "8px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.03)", color: "#eef2e8", fontSize: "13px" }}
             />

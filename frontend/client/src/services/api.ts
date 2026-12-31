@@ -233,6 +233,17 @@ export async function fetchCollectionGraph(collectionId: string) {
   return response.data;
 }
 
+export async function propagateCollectionAmendment(
+  collectionId: string,
+  payload: { sessionId: string; clauseId: string; proposedText: string }
+) {
+  const response = await apiClient.post(
+    `/api/collections/${encodeURIComponent(collectionId)}/propagate`,
+    payload
+  );
+  return response.data;
+}
+
 export async function queryCollection(collectionId: string, question: string) {
   const response = await apiClient.post(`/api/collections/${encodeURIComponent(collectionId)}/query`, {
     question,
@@ -273,6 +284,7 @@ export default {
   listCollections,
   createCollection,
   fetchCollectionGraph,
+  propagateCollectionAmendment,
   queryCollection,
   deleteCollectionApi,
   checkHealth,

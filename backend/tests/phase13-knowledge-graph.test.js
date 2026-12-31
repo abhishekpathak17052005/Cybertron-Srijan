@@ -104,7 +104,7 @@ describe("LegalLens 2.0 Phase 13 — Cross-Document Legal Knowledge Graph", () =
         {
           clauseId: "A1",
           title: "Updated Termination",
-          clauseText: "Early termination requires 90 days written notice and supersedes nothing explicitly.",
+          clauseText: "This clause amends Master_Lease and requires 90 days written notice.",
           obligations: { assignedTo: "Tenant", action: "Give written notice before vacating" },
           evidence: { status: "VERIFIED_EXACT", verifiedPage: 1, pageVerified: true },
         },
@@ -189,5 +189,60 @@ describe("LegalLens 2.0 Phase 13 — Cross-Document Legal Knowledge Graph", () =
     documentSessionService.deleteSession("s_tmp");
     const refreshed = collectionService.getAuthorizedCollection(col.collectionId, "u1");
     assert.equal(refreshed.documents.length, 1);
+  });
+
+  it("LL-032/033/034/035/038: blocks broadcast amends, checks scope & currency, keeps distinct deadlines, guarantees no dangling edges", () => {
+    const rental = {
+      sessionId: "d_rent",
+      documentName: "Apartment_Rental.pdf",
+      documentType: "Rental Agreement",
+      clauses: [
+        {
+          clauseId: "R1",
+          title: "Notice",
+          clauseText: "Either party may terminate with 30 days written notice.",
+          deadline: "2026-06-01",
+          obligations: { assignedTo: "Tenant", action: "Pay monthly fee" },
+        },
+        {
+          clauseId: "R2",
+          title: "Penalty",
+          clauseText: "Early exit penalty is ₹20,000.",
+        },
+      ],
+    };
+    const employment = {
+      sessionId: "d_emp",
+      documentName: "Offer_Letter.pdf",
+      documentType: "Employment Agreement",
+      clauses: [
+        {
+          clauseId: "E1",
+          title: "Termination Notice",
+          clauseText: "This clause amends an unspecified document and requires 60 days termination notice.",
+          deadline: "2026-09-01",
+          obligations: { assignedTo: "Tenant", action: "Pay monthly fee" },
+        },
+      ],
+    };
+
+    const g = buildKnowledgeGraph([rental, employment]);
+    // LL-032: No broadcast AMENDS edge created to Apartment_Rental.pdf!
+    assert.equal(g.edges.filter((e) => e.relation === "AMENDS" || e.relation === "SUPERSEDES").length, 0);
+    assert.ok(g.warnings.some((w) => w.type === "UNRESOLVED_REFERENCE"));
+    // LL-033: Different scopes (rental vs employment) classified DIFFERENT_SCOPE, NOT CONTRADICTS edge!
+    assert.ok(g.conflicts.some((c) => c.classification === "DIFFERENT_SCOPE"));
+    assert.equal(g.edges.filter((e) => e.relation === "CONTRADICTS").length, 0);
+    // LL-034: Distinct deadlines preserved (NOT discarded as duplicate!)
+    assert.equal(g.timeline.length, 2);
+    // LL-038: Zero dangling edges
+    const ids = new Set(g.nodes.map((n) => n.id));
+    assert.ok(g.edges.every((e) => ids.has(e.source) && ids.has(e.target)));
+
+    // Unknown clauseId rejected on propagation (400)
+    assert.throws(
+      () => propagateHypotheticalAmendment([rental], { sessionId: "d_rent", clauseId: "MISSING", proposedText: "x" }),
+      (err) => err.statusCode === 400
+    );
   });
 });
