@@ -41,7 +41,7 @@ export default function Forensics({ onUpload }: { onUpload: () => void }) {
           <div style={{ marginTop: "12px", fontSize: "13px", display: "grid", gap: "8px" }}>
             <div><strong>SHA-256:</strong> <code style={{ fontSize: "11px", wordBreak: "break-all" }}>{security.sha256 || "Unavailable"}</code></div>
             <div><strong>Receipt signature:</strong> <code style={{ fontSize: "11px" }}>{security.integrityReceipt?.signature ? `${security.integrityReceipt.signature.slice(0, 24)}…` : "Not issued"}</code></div>
-            <div><strong>Duplicate in account:</strong> {metadata.duplicateInAccount ? `Yes (previous session ${metadata.previousSessionId})` : "No duplicate detected"}</div>
+            <div><strong>Duplicate in account:</strong> <code>{typeof metadata.duplicateInAccount === "boolean" ? (metadata.duplicateInAccount ? "DETECTED" : "NOT_DETECTED") : "NOT_CHECKED"}</code>{metadata.duplicateInAccount && metadata.previousSessionId ? ` (${metadata.previousSessionId})` : ""}</div>
             <div><strong>Composite verdict:</strong> <span style={{ color: "var(--lime)", fontFamily: '"DM Mono", monospace' }}>{audit.verdict || "INSUFFICIENT_EVIDENCE"}</span></div>
           </div>
         </section>

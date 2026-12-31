@@ -14,6 +14,7 @@ import { buildContractDigitalTwin, simulateExitScenario } from "../services/digi
 import { compareContractVersions } from "../services/contractDiffEngine.js";
 import { evaluateCompliance } from "../services/complianceEngine.js";
 import { buildEvidenceEnvelope } from "../services/evidenceReliabilityLayer.js";
+import { generateClauseNegotiation, buildNegotiationPlaybook } from "../services/negotiationService.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import { prepareTextForExternalAI, enforceImagePrivacyGate } from "../services/aiPrivacyLayer.js";
 import { deleteOwnerSessionHashes } from "../services/forensicMetadataService.js";
@@ -694,12 +695,24 @@ export async function evaluateSessionCompliance(req, res) {
 
 /**
  * POST /api/documents/:sessionId/negotiate
- * Generates a structured HYPOTHETICAL negotiation draft without modifying the original session.
+ * Generates a structured HYPOTHETICAL negotiation draft with 3 strategies (Phase 12)
+ * without modifying the original session.
  */
 export async function generateNegotiationDraft(req, res) {
   const { sessionId } = req.params;
   const userId = req.user.id;
-  const { clauseId, role = "tenant", customProposedText = "" } = req.body || {};
+  const {
+    clauseId,
+    role = "tenant",
+    objectives = [],
+    riskTolerance = "moderate",
+    priorities = [],
+    nonNegotiables = [],
+    strategy = "balanced",
+    customProposedText = "",
+    amendments = [],
+    redactPii = true,
+  } = req.body || {};
 
   if (!clauseId || typeof clauseId !== "string") {
     return res.status(400).json({ success: false, error: "clauseId is required." });
@@ -716,109 +729,54 @@ export async function generateNegotiationDraft(req, res) {
     return res.status(409).json({
       success: false,
       code: "PURGE_INCOMPLETE",
-      error: "Cannot evaluate compliance on a partially purged session.",
+      error: "Cannot generate negotiation drafts on a partially purged session.",
     });
   }
 
-  const clauses = Array.isArray(doc.clauses) ? doc.clauses : [];
-  const target = clauses.find((c) => (c.clauseId || c.id) === clauseId);
-  if (!target) {
-    return res.status(404).json({ success: false, error: `Clause "${clauseId}" not found in this session.` });
+  try {
+    const out = await generateClauseNegotiation({
+      doc,
+      clauseId,
+      profile: { role, objectives, riskTolerance, priorities, nonNegotiables, strategy },
+      customProposedText,
+      amendments,
+      redactPii: redactPii !== false,
+    });
+    return res.status(200).json({ success: true, sessionId, ...out });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({
+      success: false,
+      error: err.message || "Unable to generate negotiation draft.",
+    });
+  }
+}
+
+/**
+ * POST /api/documents/:sessionId/negotiate/playbook
+ * Generates an exportable negotiation preparation playbook JSON (Phase 12).
+ */
+export async function generateNegotiationPlaybookController(req, res) {
+  const { sessionId } = req.params;
+  const userId = req.user.id;
+  const { profile = {}, acceptedDrafts = [] } = req.body || {};
+
+  const doc = documentSessionService.getSession(sessionId);
+  if (!doc) {
+    return res.status(404).json({ success: false, error: "Document session not found or has expired." });
+  }
+  if (doc.ownerId !== userId) {
+    return res.status(403).json({ success: false, error: "Forbidden: You do not have access to this session." });
+  }
+  if (doc.purgeIncomplete) {
+    return res.status(409).json({
+      success: false,
+      code: "PURGE_INCOMPLETE",
+      error: "Cannot generate a playbook on a partially purged session.",
+    });
   }
 
-  const originalText = target.clauseText || target.text || "";
-  const safeRole = ["tenant", "employee", "client", "freelancer", "landlord", "vendor", "counterparty"].includes(role)
-    ? role
-    : "tenant";
-
-  // Build party-aware deterministic hypothetical alternative when user doesn't supply custom wording
-  const isCounterpartyRole = safeRole === "landlord" || safeRole === "counterparty" || safeRole === "vendor";
-  let proposedText = String(customProposedText || "").trim();
-  const concernPoints = [];
-  if (!proposedText) {
-    proposedText = originalText;
-    if (isCounterpartyRole) {
-      proposedText = `${originalText} Payment or notice obligations under this clause shall remain enforceable upon written breach notification with a reasonable cure window of 7 days.`;
-      concernPoints.push("Draft protects counterparty enforcement certainty while adding a clear written cure step.");
-    } else {
-      if (/\b(90|120)\s+days?\b/i.test(originalText)) {
-        proposedText = proposedText.replace(/\b(90|120)\s+days?\b/gi, "30 days");
-        concernPoints.push("Long notice period reduces exit flexibility and increases lock-in exposure.");
-      }
-      if (/(non-?refundable|forfeit)/i.test(originalText)) {
-        proposedText = `${proposedText} Notwithstanding the foregoing, unearned deposits shall be refunded pro-rata within 30 days after deducting documented actual damages.`;
-        concernPoints.push("Unconditional forfeiture or non-refundable language exposes you to disproportionate loss.");
-      }
-      if (/(penalty|liquidated\s+damages)/i.test(originalText)) {
-        proposedText = `${proposedText} Any early-exit fee shall be capped at actual documented loss or one month's fee, whichever is lower, and waived upon providing agreed notice.`;
-        concernPoints.push("Fixed penalty terms may trigger regardless of actual loss.");
-      }
-      if (proposedText === originalText) {
-        proposedText = `${originalText} Both parties agree that this provision shall operate mutually, reasonably, and subject to written notice and documented justification.`;
-        concernPoints.push("Clause contains broad or one-sided operational language that benefits from mutual reciprocity.");
-      }
-    }
-  } else {
-    concernPoints.push("User-customized hypothetical wording evaluated against current Digital Twin rules.");
-  }
-
-  const affectedDependentClauses = Array.isArray(target.connectedClauses)
-    ? target.connectedClauses
-    : target.metadata?.connectedClauses || [];
-
-  // Rebuild hypothetical Digital Twin comparison without mutating the original session!
-  const originalTwin = doc.digitalTwin || buildContractDigitalTwin(clauses, { documentName: doc.documentName });
-  const hypotheticalClauses = clauses.map((c) =>
-    (c.clauseId || c.id) === clauseId
-      ? { ...c, clauseText: proposedText, text: proposedText }
-      : c
-  );
-  const proposedTwin = buildContractDigitalTwin(hypotheticalClauses, { documentName: `${doc.documentName} (Draft)` });
-  const impactComparison = compareContractVersions(
-    { documentName: doc.documentName, clauses, digitalTwin: originalTwin },
-    { documentName: `${doc.documentName} (Hypothetical Draft)`, clauses: hypotheticalClauses, digitalTwin: proposedTwin },
-    { userParty: safeRole === "landlord" || safeRole === "counterparty" ? safeRole : "tenant" }
-  );
-
-  return res.status(200).json({
-    success: true,
-    sessionId,
-    hypothetical: true,
-    notice: "Hypothetical negotiation draft only — the original uploaded contract has NOT been modified.",
-    draft: {
-      clauseId: target.clauseId || target.id,
-      title: target.title || clauseId,
-      role: safeRole,
-      originalText,
-      proposedText,
-      riskLevel: target.riskLevel || target.risk || "LOW",
-      concerns: concernPoints,
-      tradeOffs: {
-        forYou: "Improves reciprocity, predictability, and reduces unilateral exposure.",
-        forCounterparty: "May request a longer notice window or documented damage carve-out in exchange.",
-      },
-      affectedDependentClauses,
-      reliability: buildEvidenceEnvelope({
-        conclusion: `Hypothetical negotiation alternative for ${clauseId} (${safeRole} perspective).`,
-        clauseRef: target.clauseId || target.id,
-        sourceExcerpt: originalText,
-        page: target.evidence?.verifiedPage ?? target.pageNumber ?? null,
-        pageVerified: Boolean(target.evidence?.pageVerified),
-        rawStatus: "INFERRED",
-        uncertaintyReason: "Hypothetical redline draft only — review with qualified legal counsel before proposing or signing.",
-      }),
-      talkingPoints: [
-        `Could we align ${clauseId} around mutual notice and documented actual loss rather than a flat penalty?`,
-        "Please confirm whether any other clauses override or duplicate this provision.",
-        "Can we clarify refund/settlement timelines in writing before execution?",
-      ],
-      scenarioDelta: {
-        parameterDeltas: impactComparison.parameterDeltas,
-        originalConflicts: originalTwin.conflicts.length,
-        proposedConflicts: proposedTwin.conflicts.length,
-      },
-    },
-  });
+  const playbook = buildNegotiationPlaybook({ doc, profile, acceptedDrafts });
+  return res.status(200).json({ success: true, sessionId, playbook });
 }
 
 export default {
@@ -830,5 +788,6 @@ export default {
   compareDocuments,
   evaluateSessionCompliance,
   generateNegotiationDraft,
+  generateNegotiationPlaybookController,
   _resetSessionCache,
 };

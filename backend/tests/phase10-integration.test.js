@@ -144,7 +144,7 @@ describe("LegalLens 2.0 Phase 10 — Complete Product Integration", () => {
     // Authorized negotiation draft works & leaves original untouched
     const negRes = createMockRes();
     await generateNegotiationDraft(
-      { params: { sessionId }, user: { id: ownerId }, body: { clauseId: "CLAUSE_12", role: "tenant" } },
+      { params: { sessionId }, user: { id: ownerId }, body: { clauseId: "CLAUSE_12", role: "tenant", strategy: "user_favorable" } },
       negRes
     );
     assert.equal(negRes.statusCode, 200);

@@ -157,7 +157,7 @@ describe("LegalLens 2.0 Phase 11 — Reliability & Evidence Intelligence", () =>
 
     const tenantRes = createMockRes();
     await generateNegotiationDraft(
-      { params: { sessionId: "sess_neg" }, user: { id: ownerId }, body: { clauseId: "C12", role: "tenant" } },
+      { params: { sessionId: "sess_neg" }, user: { id: ownerId }, body: { clauseId: "C12", role: "tenant", strategy: "user_favorable" } },
       tenantRes
     );
     assert.equal(tenantRes.statusCode, 200);
@@ -166,11 +166,11 @@ describe("LegalLens 2.0 Phase 11 — Reliability & Evidence Intelligence", () =>
 
     const landlordRes = createMockRes();
     await generateNegotiationDraft(
-      { params: { sessionId: "sess_neg" }, user: { id: ownerId }, body: { clauseId: "C12", role: "landlord" } },
+      { params: { sessionId: "sess_neg" }, user: { id: ownerId }, body: { clauseId: "C12", role: "landlord", strategy: "user_favorable" } },
       landlordRes
     );
     assert.equal(landlordRes.statusCode, 200);
-    assert.match(landlordRes.body.draft.proposedText, /enforceable upon written breach/i);
+    assert.match(landlordRes.body.draft.proposedText, /strictly enforceable upon written default/i);
   });
 
   it("LL-021: blocks deterministic early-exit calculations for UNVERIFIED or VERIFIED_PARTIAL rules", () => {

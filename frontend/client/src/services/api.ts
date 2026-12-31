@@ -183,10 +183,33 @@ export async function evaluateDocumentCompliance(payload: {
 
 export async function requestNegotiationDraft(
   sessionId: string,
-  payload: { clauseId: string; role: string; customProposedText?: string }
+  payload: {
+    clauseId: string;
+    role: string;
+    objectives?: string[];
+    riskTolerance?: "low" | "moderate" | "high";
+    nonNegotiables?: string[];
+    strategy?: "conservative" | "balanced" | "user_favorable";
+    customProposedText?: string;
+    amendments?: Array<{ clauseId: string; proposedText: string }>;
+  }
 ) {
   const response = await apiClient.post(
     `/api/documents/${encodeURIComponent(sessionId)}/negotiate`,
+    payload
+  );
+  return response.data;
+}
+
+export async function requestNegotiationPlaybook(
+  sessionId: string,
+  payload: {
+    profile: Record<string, any>;
+    acceptedDrafts: any[];
+  }
+) {
+  const response = await apiClient.post(
+    `/api/documents/${encodeURIComponent(sessionId)}/negotiate/playbook`,
     payload
   );
   return response.data;
@@ -216,5 +239,6 @@ export default {
   compareDocumentSessions,
   evaluateDocumentCompliance,
   requestNegotiationDraft,
+  requestNegotiationPlaybook,
   checkHealth,
 };

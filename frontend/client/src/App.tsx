@@ -49,7 +49,8 @@ const navItems = [
   { label: "Negotiation", icon: PenLine },
 ];
 
-const AUTH_ENABLED = import.meta.env.VITE_AUTH_DISABLED !== "true"; // Enforced by default; disabled only via local VITE_AUTH_DISABLED=true
+// Strictly restricted to dev server only — impossible to bypass auth in production builds
+const AUTH_ENABLED = !(import.meta.env.DEV && import.meta.env.VITE_AUTH_DISABLED === "true");
 
 const DEFAULT_GUEST_PROFILE = {
   id: "local_guest",

@@ -9,6 +9,7 @@ import {
   compareDocuments,
   evaluateSessionCompliance,
   generateNegotiationDraft,
+  generateNegotiationPlaybookController,
   listDocumentSessions,
 } from "../controllers/analyzeController.js";
 import { verifyAuthenticity } from "../controllers/authenticityController.js";
@@ -33,8 +34,9 @@ router.post("/compare", compareDocuments);
 // Jurisdiction-aware Compliance Evaluation (ownership enforced)
 router.post("/compliance", evaluateSessionCompliance);
 
-// Hypothetical Negotiation Draft (ownership enforced, never mutates original)
+// Hypothetical Negotiation Draft & Playbook (ownership enforced, never mutates original)
 router.post("/:sessionId/negotiate", generateNegotiationDraft);
+router.post("/:sessionId/negotiate/playbook", generateNegotiationPlaybookController);
 
 // Fetch session data (ownership enforced)
 router.get("/:sessionId", getDocumentSession);
