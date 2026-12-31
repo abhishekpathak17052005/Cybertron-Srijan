@@ -70,9 +70,29 @@ test("LL-044: invitation enforces recipientUserId and requireVerifiedEmail", () 
     token: invById.token,
     userId: "u_real_lawyer",
     userEmail: "lawyer@example.com",
-    emailVerified: false,
+    emailVerified: true,
   });
-  assert.equal(joinedById.identityVerificationStatus, "VERIFIED_USER_ID");
+  assert.equal(joinedById.identityVerificationStatus, "VERIFIED_EMAIL_AND_USER_ID");
+
+  // LL-051: Even with matching recipientUserId, unverified email is REJECTED when requireVerifiedEmail is enforced
+  const invStrict = reviewService.createInvitation({
+    workspaceId: ws.workspaceId,
+    ownerId: "u_owner",
+    recipientEmail: "strict@example.com",
+    recipientUserId: "u_strict_id",
+    requireVerifiedEmail: true,
+    role: "LEGAL_REVIEWER",
+  });
+  assert.throws(
+    () =>
+      reviewService.acceptInvitation({
+        token: invStrict.token,
+        userId: "u_strict_id",
+        userEmail: "strict@example.com",
+        emailVerified: false,
+      }),
+    /Verified email ownership is required/
+  );
 
   // 2) requireVerifiedEmail blocks unverified accounts
   const invVerified = reviewService.createInvitation({
@@ -327,7 +347,7 @@ test("production secret validation fails closed when secrets are missing", () =>
   }
 });
 
-test("Phase 16.1: email verification token lifecycle (expiry, replay, trusted account flag)", async () => {
+test("Phase 16.1: email verification token lifecycle (expiry, replay, cooldown, trusted account flag)", async () => {
   authService._resetAuthMemoryStores();
   const user = await authService.registerUser({
     name: "Verify Test User",
@@ -340,8 +360,18 @@ test("Phase 16.1: email verification token lifecycle (expiry, replay, trusted ac
   const expired = await authService.issueEmailVerificationToken(user.id, -1000);
   await assert.rejects(() => authService.verifyEmailToken(expired.token), /Invalid, expired, or already used/);
 
-  // Valid token marks trusted account verified
-  const valid = await authService.issueEmailVerificationToken(user.id, 60_000);
+  // Cooldown enforced on rapid second request when NODE_ENV !== "test"
+  if (process.env.NODE_ENV !== "test") {
+    await assert.rejects(() => authService.issueEmailVerificationToken(user.id, 60_000), /wait 60 seconds/);
+  }
+
+  // Fresh account verifies valid one-time token & rejects replay
+  const user2 = await authService.registerUser({
+    name: "Verify Test User 2",
+    email: "verify.user2@example.com",
+    password: "StrongPassword!123",
+  });
+  const valid = await authService.issueEmailVerificationToken(user2.id, 60_000);
   const verifiedUser = await authService.verifyEmailToken(valid.token);
   assert.equal(verifiedUser.emailVerified, true);
   assert.ok(verifiedUser.emailVerifiedAt);

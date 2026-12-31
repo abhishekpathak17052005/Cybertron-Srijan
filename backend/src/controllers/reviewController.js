@@ -51,15 +51,19 @@ export async function inviteMemberController(req, res) {
 
 export async function acceptInvitationController(req, res) {
   try {
-    // Phase 16.1: Always derive emailVerified from the trusted account record, never client/JWT claims.
+    // LL-051: Always derive identity & emailVerified from the trusted account record. Reject missing/deleted accounts.
     const account = await getUserById(req.user.id);
-    const trustedEmailVerified = Boolean(account?.emailVerified);
-    const trustedEmail = account?.email || req.user.email;
+    if (!account) {
+      return res.status(401).json({
+        success: false,
+        error: "Authenticated account no longer exists or has been deleted.",
+      });
+    }
     const joined = reviewService.acceptInvitation({
       token: req.body?.token,
-      userId: req.user.id,
-      userEmail: trustedEmail,
-      emailVerified: trustedEmailVerified,
+      userId: account.id,
+      userEmail: account.email,
+      emailVerified: Boolean(account.emailVerified),
     });
     return res.status(200).json({ success: true, ...joined });
   } catch (err) {

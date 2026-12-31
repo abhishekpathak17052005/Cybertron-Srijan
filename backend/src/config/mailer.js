@@ -2,6 +2,11 @@ import nodemailer from "nodemailer";
 
 let transporter = null;
 
+export function isSmtpConfigured() {
+  const { SMTP_HOST, SMTP_USER, SMTP_PASS } = process.env;
+  return Boolean(SMTP_HOST && SMTP_USER && SMTP_PASS);
+}
+
 export function getTransporter() {
   if (transporter) return transporter;
 
@@ -48,12 +53,14 @@ export async function sendEmail({ to, subject, html, text }) {
 
     if (info.message) {
       console.log(`📧 [Mailer Output] Dispatched to: ${to} | Subject: ${subject}`);
-      // If it's the stream transport, output preview
-      const previewStr = info.message.toString();
-      const actionUrls = previewStr.match(/https?:\/\/[^\s"']+/g) || [];
-      if (actionUrls.length > 0) {
-        console.log("🔗 [Action Links Dispatched in Email]:");
-        actionUrls.forEach((url) => console.log(`   👉 ${url}`));
+      // Never log raw verification/action URLs in production.
+      if (process.env.NODE_ENV !== "production") {
+        const previewStr = info.message.toString();
+        const actionUrls = previewStr.match(/https?:\/\/[^\s"']+/g) || [];
+        if (actionUrls.length > 0) {
+          console.log("🔗 [Action Links Dispatched in Email]:");
+          actionUrls.forEach((url) => console.log(`   👉 ${url}`));
+        }
       }
     } else {
       console.log(`📧 [Mailer Output] Message sent: ${info.messageId} to ${to}`);
@@ -66,4 +73,4 @@ export async function sendEmail({ to, subject, html, text }) {
   }
 }
 
-export default { getTransporter, sendEmail };
+export default { isSmtpConfigured, getTransporter, sendEmail };

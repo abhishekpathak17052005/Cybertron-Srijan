@@ -287,7 +287,12 @@ export function acceptInvitation({ token, userId, userEmail, emailVerified = fal
   if (!userEmail || userEmail.trim().toLowerCase() !== inv.recipientEmail) {
     throw Object.assign(new Error("Forbidden: This invitation is bound to a different recipient account."), { statusCode: 403 });
   }
-  if ((inv.requireVerifiedEmail || process.env.REQUIRE_VERIFIED_INVITE_EMAIL === "true") && !emailVerified && !inv.recipientUserId) {
+  // LL-051: Mandatory verified email ownership — NO recipientUserId exception.
+  const mustVerifyEmail =
+    inv.requireVerifiedEmail ||
+    process.env.REQUIRE_VERIFIED_INVITE_EMAIL === "true" ||
+    process.env.NODE_ENV === "production";
+  if (mustVerifyEmail && !emailVerified) {
     throw Object.assign(
       new Error("Forbidden: Verified email ownership is required to accept this invitation."),
       { statusCode: 403 }
@@ -306,10 +311,10 @@ export function acceptInvitation({ token, userId, userEmail, emailVerified = fal
   }
   recordActivity(ws, { actorId: userId, action: `INVITE_ACCEPTED:${inv.role}`, documentSessionId: ws.sessionId });
 
-  const identityVerificationStatus = inv.recipientUserId
-    ? "VERIFIED_USER_ID"
-    : emailVerified
-    ? "VERIFIED_EMAIL"
+  const identityVerificationStatus = emailVerified
+    ? inv.recipientUserId
+      ? "VERIFIED_EMAIL_AND_USER_ID"
+      : "VERIFIED_EMAIL"
     : "EMAIL_MATCH_UNVERIFIED_ACCOUNT";
 
   return { workspaceId: ws.workspaceId, role: inv.role, identityVerificationStatus };

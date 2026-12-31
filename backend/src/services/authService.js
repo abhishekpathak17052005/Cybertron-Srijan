@@ -12,9 +12,16 @@ const memoryUsersByEmail = new Map();
 const memoryUsersById = new Map();
 // Map<jti, expTimestampSeconds> for immediate logout revocation
 const revokedTokens = new Map();
-// Map<token, { userId, email, used, expiresAt }> for one-time email verification
+// Map<tokenHash, { userId, email, used, expiresAt, issuedAt }> for hashed one-time email verification (LL-050)
 const emailVerificationTokens = new Map();
+const emailVerifyLastSentByUser = new Map();
 const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
+const EMAIL_VERIFY_COOLDOWN_MS = 60 * 1000;
+const MAX_VERIFY_TOKENS = 2000;
+
+function hashOpaqueToken(rawToken) {
+  return crypto.createHash("sha256").update(String(rawToken)).digest("hex");
+}
 
 function safeTokenEquals(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -228,8 +235,9 @@ export async function getUserById(userId) {
 }
 
 /**
- * Issue a one-time email verification token for an authenticated user (Phase 16.1).
- * Invalidates any prior active verification token for the same user.
+ * Issue a one-time email verification token for an authenticated user (LL-050).
+ * Stores only the SHA-256 hash, enforces cooldown (outside test) and bounded storage,
+ * and invalidates any prior active verification token for the same user.
  */
 export async function issueEmailVerificationToken(userId, ttlMs = EMAIL_VERIFY_TTL_MS) {
   const user = await getUserById(userId);
@@ -238,19 +246,36 @@ export async function issueEmailVerificationToken(userId, ttlMs = EMAIL_VERIFY_T
     err.statusCode = 404;
     throw err;
   }
-  for (const [tok, rec] of emailVerificationTokens.entries()) {
-    if (rec.userId === user.id || Date.now() >= rec.expiresAt || rec.used) {
-      emailVerificationTokens.delete(tok);
+
+  const now = Date.now();
+  const lastSent = emailVerifyLastSentByUser.get(user.id) || 0;
+  if (process.env.NODE_ENV !== "test" && now - lastSent < EMAIL_VERIFY_COOLDOWN_MS) {
+    const err = new Error("Please wait 60 seconds before requesting another verification email.");
+    err.statusCode = 429;
+    throw err;
+  }
+
+  for (const [tokHash, rec] of emailVerificationTokens.entries()) {
+    if (rec.userId === user.id || now >= rec.expiresAt || rec.used) {
+      emailVerificationTokens.delete(tokHash);
     }
   }
+  if (emailVerificationTokens.size >= MAX_VERIFY_TOKENS) {
+    const oldest = emailVerificationTokens.keys().next().value;
+    if (oldest) emailVerificationTokens.delete(oldest);
+  }
+
   const token = crypto.randomBytes(24).toString("hex");
-  const expiresAt = Date.now() + ttlMs;
-  emailVerificationTokens.set(token, {
+  const tokenHash = hashOpaqueToken(token);
+  const expiresAt = now + ttlMs;
+  emailVerificationTokens.set(tokenHash, {
     userId: user.id,
     email: user.email,
     used: false,
+    issuedAt: now,
     expiresAt,
   });
+  emailVerifyLastSentByUser.set(user.id, now);
   return {
     token,
     userId: user.id,
@@ -260,7 +285,7 @@ export async function issueEmailVerificationToken(userId, ttlMs = EMAIL_VERIFY_T
 }
 
 /**
- * Verify and consume a one-time email verification token, marking the trusted account verified.
+ * Verify and consume a hashed one-time email verification token, marking the trusted account verified.
  */
 export async function verifyEmailToken(token) {
   if (typeof token !== "string" || token.length < 16) {
@@ -268,11 +293,12 @@ export async function verifyEmailToken(token) {
     err.statusCode = 400;
     throw err;
   }
-  let matchedToken = null;
+  const incomingHash = hashOpaqueToken(token);
+  let matchedHash = null;
   let rec = null;
-  for (const [stored, value] of emailVerificationTokens.entries()) {
-    if (safeTokenEquals(stored, token)) {
-      matchedToken = stored;
+  for (const [storedHash, value] of emailVerificationTokens.entries()) {
+    if (safeTokenEquals(storedHash, incomingHash)) {
+      matchedHash = storedHash;
       rec = value;
       break;
     }
@@ -284,7 +310,7 @@ export async function verifyEmailToken(token) {
   }
 
   rec.used = true;
-  emailVerificationTokens.delete(matchedToken);
+  emailVerificationTokens.delete(matchedHash);
   const now = new Date();
 
   if (isConnected()) {
@@ -320,6 +346,7 @@ export function _resetAuthMemoryStores() {
   memoryUsersById.clear();
   revokedTokens.clear();
   emailVerificationTokens.clear();
+  emailVerifyLastSentByUser.clear();
 }
 
 export default {
