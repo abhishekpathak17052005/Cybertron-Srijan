@@ -4,6 +4,8 @@ import {
   issueAuthToken,
   revokeToken,
   getUserById,
+  issueEmailVerificationToken,
+  verifyEmailToken,
 } from "../services/authService.js";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -108,6 +110,48 @@ export async function getMe(req, res) {
 }
 
 /**
+ * POST /api/auth/request-email-verification
+ */
+export async function requestEmailVerification(req, res, next) {
+  try {
+    const issued = await issueEmailVerificationToken(req.user.id);
+    const isProd = process.env.NODE_ENV === "production";
+    return res.status(200).json({
+      success: true,
+      email: issued.email,
+      expiresAt: issued.expiresAt,
+      deliveryMode: isProd ? "SMTP_REQUIRED_NOT_DISCLOSED" : "DEV_INLINE_TOKEN",
+      // Never leak raw verification tokens in production API responses.
+      ...(isProd ? {} : { verificationToken: issued.token }),
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, error: err.message });
+    }
+    next(err);
+  }
+}
+
+/**
+ * POST /api/auth/verify-email
+ */
+export async function confirmEmailVerification(req, res, next) {
+  try {
+    const user = await verifyEmailToken(req.body?.token);
+    return res.status(200).json({
+      success: true,
+      user,
+      message: "Email ownership verified.",
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, error: err.message });
+    }
+    next(err);
+  }
+}
+
+/**
  * POST /api/auth/logout
  */
 export function logout(req, res) {
@@ -120,4 +164,4 @@ export function logout(req, res) {
   });
 }
 
-export default { register, login, getMe, logout };
+export default { register, login, getMe, requestEmailVerification, confirmEmailVerification, logout };

@@ -12,6 +12,17 @@ const memoryUsersByEmail = new Map();
 const memoryUsersById = new Map();
 // Map<jti, expTimestampSeconds> for immediate logout revocation
 const revokedTokens = new Map();
+// Map<token, { userId, email, used, expiresAt }> for one-time email verification
+const emailVerificationTokens = new Map();
+const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
+
+function safeTokenEquals(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 function base64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), "utf8");
@@ -133,6 +144,8 @@ function toPublicUser(doc) {
     id: (doc._id ? doc._id.toString() : doc.id),
     name: doc.name,
     email: doc.email,
+    emailVerified: Boolean(doc.emailVerified),
+    emailVerifiedAt: doc.emailVerifiedAt ? new Date(doc.emailVerifiedAt).toISOString() : null,
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : new Date().toISOString(),
   };
 }
@@ -167,6 +180,8 @@ export async function registerUser({ name, email, password }) {
     name: cleanName,
     email: normalizedEmail,
     passwordHash,
+    emailVerified: false,
+    emailVerifiedAt: null,
     createdAt: new Date().toISOString(),
   };
   memoryUsersByEmail.set(normalizedEmail, user);
@@ -213,12 +228,98 @@ export async function getUserById(userId) {
 }
 
 /**
+ * Issue a one-time email verification token for an authenticated user (Phase 16.1).
+ * Invalidates any prior active verification token for the same user.
+ */
+export async function issueEmailVerificationToken(userId, ttlMs = EMAIL_VERIFY_TTL_MS) {
+  const user = await getUserById(userId);
+  if (!user) {
+    const err = new Error("Account not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+  for (const [tok, rec] of emailVerificationTokens.entries()) {
+    if (rec.userId === user.id || Date.now() >= rec.expiresAt || rec.used) {
+      emailVerificationTokens.delete(tok);
+    }
+  }
+  const token = crypto.randomBytes(24).toString("hex");
+  const expiresAt = Date.now() + ttlMs;
+  emailVerificationTokens.set(token, {
+    userId: user.id,
+    email: user.email,
+    used: false,
+    expiresAt,
+  });
+  return {
+    token,
+    userId: user.id,
+    email: user.email,
+    expiresAt: new Date(expiresAt).toISOString(),
+  };
+}
+
+/**
+ * Verify and consume a one-time email verification token, marking the trusted account verified.
+ */
+export async function verifyEmailToken(token) {
+  if (typeof token !== "string" || token.length < 16) {
+    const err = new Error("Invalid or expired verification token.");
+    err.statusCode = 400;
+    throw err;
+  }
+  let matchedToken = null;
+  let rec = null;
+  for (const [stored, value] of emailVerificationTokens.entries()) {
+    if (safeTokenEquals(stored, token)) {
+      matchedToken = stored;
+      rec = value;
+      break;
+    }
+  }
+  if (!rec || rec.used || Date.now() >= rec.expiresAt) {
+    const err = new Error("Invalid, expired, or already used verification token.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  rec.used = true;
+  emailVerificationTokens.delete(matchedToken);
+  const now = new Date();
+
+  if (isConnected()) {
+    const updated = await User.findByIdAndUpdate(
+      rec.userId,
+      { $set: { emailVerified: true, emailVerifiedAt: now } },
+      { new: true }
+    ).lean();
+    if (!updated) {
+      const err = new Error("Account not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+    return toPublicUser(updated);
+  }
+
+  const memUser = memoryUsersById.get(rec.userId);
+  if (!memUser) {
+    const err = new Error("Account not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+  memUser.emailVerified = true;
+  memUser.emailVerifiedAt = now.toISOString();
+  return toPublicUser(memUser);
+}
+
+/**
  * Reset in-memory auth stores (for deterministic automated tests only).
  */
 export function _resetAuthMemoryStores() {
   memoryUsersByEmail.clear();
   memoryUsersById.clear();
   revokedTokens.clear();
+  emailVerificationTokens.clear();
 }
 
 export default {
@@ -230,5 +331,7 @@ export default {
   registerUser,
   authenticateUser,
   getUserById,
+  issueEmailVerificationToken,
+  verifyEmailToken,
   _resetAuthMemoryStores,
 };

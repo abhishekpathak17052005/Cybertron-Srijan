@@ -22,19 +22,18 @@
 
 ## 2. Backend Dependency Audit (`npm audit --omit=dev`)
 
-Observed on 2027-01-01 in `backend/`: **13 vulnerabilities (5 moderate, 4 high, 4 critical)**.
+Observed on 2027-01-01 in `backend/` **after non-breaking `npm audit fix`**: dropped from **13 vulnerabilities (5 mod, 4 high, 4 crit)** to **7 vulnerabilities (3 moderate, 1 high, 3 critical)**.
 
-| Package | Severity | Notes / Remediation Path |
+Resolved cleanly without breaking changes: `body-parser`, `ip-address`, `mammoth`, `moment`, `proxy-addr`, `semver`, `sharp`.
+
+| Remaining Package | Severity | Notes / Remediation Path |
 |---|---|---|
 | `mongodb` / `mongoose` / `agenda` | **Critical** | `npm audit fix --force` upgrades `agenda` to `6.2.9` (breaking change; requires live Atlas regression test). |
-| `proxy-addr` | **Critical** | Fix available via non-breaking `npm audit fix`. |
-| `body-parser` | **High** | Fix available via non-breaking `npm audit fix`. |
-| `mammoth` | **High** | Fix available via non-breaking `npm audit fix`. |
-| `sharp` | **High** | Fix available via non-breaking `npm audit fix`. |
 | `nodemailer` | **High** | `npm audit fix --force` upgrades to `11.4.1` (breaking change; requires SMTP regression test). |
-| `cron-parser`, `ip-address`, `moment`, `qs`, `semver` | **Moderate** | Transitive; remediate together with parent upgrades. |
+| `cron-parser` | **Moderate** | Transitive via `agenda`; resolved with `agenda@6`. |
+| `qs` / `express` | **Moderate** | Transitive via `express`; requires Express/qs update review. |
 
-**Recommendation:** Apply non-breaking `npm audit fix` updates first, then schedule a dedicated breaking-upgrade PR for `agenda@6` and `nodemailer@11` once staging MongoDB Atlas & SMTP are available.
+**Frontend audit (`pnpm audit --prod`):** `88` advisories (`12 low | 53 moderate | 22 high | 1 critical`). Triage before public commercial launch.
 
 ## 3. Historical `LL` Issue Closure Summary
 

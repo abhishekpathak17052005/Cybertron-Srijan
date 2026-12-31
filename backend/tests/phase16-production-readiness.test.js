@@ -17,6 +17,7 @@ import documentSessionService from "../src/services/documentSessionService.js";
 import reviewService from "../src/services/reviewWorkspaceService.js";
 import { translateClause } from "../src/services/languageService.js";
 import { validateProductionSecrets } from "../src/config/secrets.js";
+import authService from "../src/services/authService.js";
 
 function seedDoc(ownerId = "u_owner", suffix = "1") {
   const sessionId = `p16_doc_${suffix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -170,14 +171,15 @@ test("LL-046: revoking a member invalidates ALL outstanding invitations for that
     recipientEmail: "rev@example.com",
     role: "COLLABORATOR",
   });
+  reviewService.acceptInvitation({ token: inv1.token, userId: "u_rev", userEmail: "rev@example.com", emailVerified: true });
+
+  // Second invitation issued for the same email while first is already consumed
   const inv2 = reviewService.createInvitation({
     workspaceId: ws.workspaceId,
     ownerId: "u_owner",
     recipientEmail: "rev@example.com",
     role: "LEGAL_REVIEWER",
   });
-
-  reviewService.acceptInvitation({ token: inv1.token, userId: "u_rev", userEmail: "rev@example.com", emailVerified: true });
 
   const revokeResult = reviewService.revokeMember({
     workspaceId: ws.workspaceId,
@@ -323,4 +325,56 @@ test("production secret validation fails closed when secrets are missing", () =>
     if (prevAct !== undefined) process.env.ACTION_TOKEN_SECRET = prevAct;
     if (prevRec !== undefined) process.env.RECEIPT_SIGNING_SECRET = prevRec;
   }
+});
+
+test("Phase 16.1: email verification token lifecycle (expiry, replay, trusted account flag)", async () => {
+  authService._resetAuthMemoryStores();
+  const user = await authService.registerUser({
+    name: "Verify Test User",
+    email: "verify.user@example.com",
+    password: "StrongPassword!123",
+  });
+  assert.equal(user.emailVerified, false);
+
+  // Expired token rejected
+  const expired = await authService.issueEmailVerificationToken(user.id, -1000);
+  await assert.rejects(() => authService.verifyEmailToken(expired.token), /Invalid, expired, or already used/);
+
+  // Valid token marks trusted account verified
+  const valid = await authService.issueEmailVerificationToken(user.id, 60_000);
+  const verifiedUser = await authService.verifyEmailToken(valid.token);
+  assert.equal(verifiedUser.emailVerified, true);
+  assert.ok(verifiedUser.emailVerifiedAt);
+
+  // Replay rejected
+  await assert.rejects(() => authService.verifyEmailToken(valid.token), /Invalid, expired, or already used/);
+});
+
+test("Phase 16.1: rejects duplicate active workspace invitations (409)", () => {
+  reviewService._resetReviewWorkspaces();
+  const sessionId = seedDoc("u_dup_owner", "dup");
+  const ws = reviewService.createWorkspace({
+    ownerId: "u_dup_owner",
+    ownerEmail: "dup@example.com",
+    name: "Dup Invite Test",
+    sessionId,
+  });
+
+  reviewService.createInvitation({
+    workspaceId: ws.workspaceId,
+    ownerId: "u_dup_owner",
+    recipientEmail: "same@example.com",
+    role: "VIEWER",
+  });
+
+  assert.throws(
+    () =>
+      reviewService.createInvitation({
+        workspaceId: ws.workspaceId,
+        ownerId: "u_dup_owner",
+        recipientEmail: "same@example.com",
+        role: "LEGAL_REVIEWER",
+      }),
+    (err) => err.statusCode === 409 && /active invitation already exists/i.test(err.message)
+  );
 });

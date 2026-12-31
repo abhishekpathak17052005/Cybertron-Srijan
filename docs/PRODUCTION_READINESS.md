@@ -4,15 +4,15 @@
 
 | Release Gate | Status | Notes |
 |---|---|---|
-| Critical app security fixes (`LL-001`–`LL-049`) | **PASS** | All verified in automated backend tests (`71/71`). |
+| Critical app security fixes (`LL-001`–`LL-049` + email verification) | **PASS** | All verified in automated backend tests (`73/73`). |
 | Production secrets fail-closed | **PASS** | Tested in `phase9` and `phase16`. |
 | Production auth enforcement | **PASS** | Local dev bypasses strictly ignored in production builds/runtime. |
-| Dependency vulnerabilities | **FAIL / ACTION REQUIRED** | 13 prod advisories (`5 mod, 4 high, 4 crit`) from `npm audit --omit=dev`. |
+| Dependency vulnerabilities | **PARTIAL / ACTION REQUIRED** | Backend reduced `13 → 7` (`3 mod, 1 high, 3 crit`); frontend `88` advisories. |
 | Live MongoDB Atlas & TTL cleanup | **BLOCKED** | SRV `ECONNREFUSED` in local workspace. |
 | Live Agenda scheduling & cancellation | **BLOCKED** | Requires live Atlas connection. |
 | Live Gemini evaluation | **BLOCKED** | Requires live API quota & human-labeled ground truth. |
-| Playwright browser E2E suite | **BLOCKED** | Not installed in workspace/CI yet. |
-| Performance & load test (full pipeline) | **PARTIAL** | Only `/api/health` measured (`20/20` conc, `31.05ms`); upload/AI load test pending. |
+| Playwright browser E2E suite | **IMPLEMENTED / PENDING CI** | `@playwright/test@1.66.1`, config, spec & CI job added. |
+| Full-pipeline deterministic load test | **PASS (in-process)** | `0.0%` errors at conc `5/10/20` (`run-load-test.js`); live AI/upload load test pending. |
 | Commercial / legal disclaimer review | **PENDING** | Privacy, retention, and non-legal-advice notices require qualified legal review before launch. |
 
 ## Proposed Commercial Tiers (Documentation Only — No Payments Integrated)

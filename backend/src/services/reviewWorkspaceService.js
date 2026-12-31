@@ -232,6 +232,17 @@ export function createInvitation({
     throw Object.assign(new Error(`Workspace active invitation limit reached (${MAX_INVITES_PER_WORKSPACE}).`), { statusCode: 429 });
   }
 
+  const normalizedEmail = recipientEmail.trim().toLowerCase();
+  const duplicateActive = Array.from(invitations.values()).some(
+    (i) => i.workspaceId === workspaceId && !i.used && Date.now() < i.expiresAt && i.recipientEmail === normalizedEmail
+  );
+  if (duplicateActive) {
+    throw Object.assign(
+      new Error(`An active invitation already exists for "${normalizedEmail}" in this workspace.`),
+      { statusCode: 409 }
+    );
+  }
+
   const safeRole = [ROLES.LEGAL_REVIEWER, ROLES.COLLABORATOR, ROLES.VIEWER].includes(role) ? role : ROLES.VIEWER;
   const token = crypto.randomBytes(24).toString("hex");
   const expiresAt = Math.min(ws.expiresAt, Date.now() + INVITE_TTL_MS);
@@ -239,7 +250,7 @@ export function createInvitation({
   const inv = {
     token,
     workspaceId,
-    recipientEmail: recipientEmail.trim().toLowerCase(),
+    recipientEmail: normalizedEmail,
     recipientUserId: recipientUserId ? String(recipientUserId).trim() : null,
     requireVerifiedEmail: Boolean(requireVerifiedEmail),
     role: safeRole,

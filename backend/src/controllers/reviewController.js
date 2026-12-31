@@ -1,4 +1,5 @@
 import reviewService from "../services/reviewWorkspaceService.js";
+import { getUserById } from "../services/authService.js";
 
 export async function listWorkspacesController(req, res) {
   return res.status(200).json({ success: true, workspaces: reviewService.listUserWorkspaces(req.user.id) });
@@ -29,12 +30,17 @@ export async function getWorkspaceController(req, res) {
 
 export async function inviteMemberController(req, res) {
   try {
+    // Phase 16.1: Clients cannot weaken verification enforcement in production.
+    const requireVerifiedEmail =
+      process.env.NODE_ENV === "production"
+        ? true
+        : Boolean(req.body?.requireVerifiedEmail);
     const invite = reviewService.createInvitation({
       workspaceId: req.params.workspaceId,
       ownerId: req.user.id,
       recipientEmail: req.body?.recipientEmail,
       recipientUserId: req.body?.recipientUserId || null,
-      requireVerifiedEmail: Boolean(req.body?.requireVerifiedEmail),
+      requireVerifiedEmail,
       role: req.body?.role,
     });
     return res.status(201).json({ success: true, invitation: invite });
@@ -45,11 +51,15 @@ export async function inviteMemberController(req, res) {
 
 export async function acceptInvitationController(req, res) {
   try {
+    // Phase 16.1: Always derive emailVerified from the trusted account record, never client/JWT claims.
+    const account = await getUserById(req.user.id);
+    const trustedEmailVerified = Boolean(account?.emailVerified);
+    const trustedEmail = account?.email || req.user.email;
     const joined = reviewService.acceptInvitation({
       token: req.body?.token,
       userId: req.user.id,
-      userEmail: req.user.email,
-      emailVerified: Boolean(req.user.emailVerified),
+      userEmail: trustedEmail,
+      emailVerified: trustedEmailVerified,
     });
     return res.status(200).json({ success: true, ...joined });
   } catch (err) {
