@@ -29,6 +29,7 @@ import ContractComparison from "./pages/ContractComparison";
 import Documents from "./pages/Documents";
 import Forensics from "./pages/Forensics";
 import Home from "./pages/Home";
+import KnowledgeGraph from "./pages/KnowledgeGraph";
 import Landing from "./pages/Landing";
 import Negotiation from "./pages/Negotiation";
 import Reminders from "./pages/Reminders";
@@ -43,6 +44,7 @@ const navItems = [
   { label: "Documents", icon: FolderOpen },
   { label: "Clause intelligence", icon: FileText },
   { label: "Clause graph", icon: Network },
+  { label: "Knowledge graph", icon: Network },
   { label: "Comparison", icon: GitCompareArrows },
   { label: "Compliance", icon: Scale },
   { label: "Forensics", icon: Fingerprint },
@@ -79,6 +81,7 @@ function AppContent() {
     if (path === "/documents") return "Documents";
     if (path === "/clause-intelligence") return "Clause intelligence";
     if (path === "/clause-graph") return "Clause graph";
+    if (path === "/knowledge-graph") return "Knowledge graph";
     if (path === "/comparison") return "Comparison";
     if (path === "/compliance") return "Compliance";
     if (path === "/forensics") return "Forensics";
@@ -133,6 +136,7 @@ function AppContent() {
       if (path === "/documents") setActiveNav("Documents");
       else if (path === "/clause-intelligence") setActiveNav("Clause intelligence");
       else if (path === "/clause-graph") setActiveNav("Clause graph");
+      else if (path === "/knowledge-graph") setActiveNav("Knowledge graph");
       else if (path === "/comparison") setActiveNav("Comparison");
       else if (path === "/compliance") setActiveNav("Compliance");
       else if (path === "/forensics") setActiveNav("Forensics");
@@ -256,7 +260,9 @@ function AppContent() {
                   ? <ClauseIntelligence />
                   : activeNav === "Clause graph"
                     ? <ClauseGraph />
-                    : activeNav === "Reminders"
+                    : activeNav === "Knowledge graph"
+                      ? <KnowledgeGraph />
+                      : activeNav === "Reminders"
                       ? <Reminders />
                       : activeNav === "Settings"
                         ? <Settings />

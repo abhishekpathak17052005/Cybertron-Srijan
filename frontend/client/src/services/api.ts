@@ -215,6 +215,36 @@ export async function requestNegotiationPlaybook(
   return response.data;
 }
 
+export async function listCollections() {
+  const response = await apiClient.get("/api/collections");
+  return response.data;
+}
+
+export async function createCollection(payload: {
+  name: string;
+  documents: Array<{ sessionId: string; role: string }>;
+}) {
+  const response = await apiClient.post("/api/collections", payload);
+  return response.data;
+}
+
+export async function fetchCollectionGraph(collectionId: string) {
+  const response = await apiClient.get(`/api/collections/${encodeURIComponent(collectionId)}/graph`);
+  return response.data;
+}
+
+export async function queryCollection(collectionId: string, question: string) {
+  const response = await apiClient.post(`/api/collections/${encodeURIComponent(collectionId)}/query`, {
+    question,
+  });
+  return response.data;
+}
+
+export async function deleteCollectionApi(collectionId: string) {
+  const response = await apiClient.delete(`/api/collections/${encodeURIComponent(collectionId)}`);
+  return response.data;
+}
+
 export async function checkHealth() {
   const response = await apiClient.get("/api/health");
   return response.data;
@@ -240,5 +270,10 @@ export default {
   evaluateDocumentCompliance,
   requestNegotiationDraft,
   requestNegotiationPlaybook,
+  listCollections,
+  createCollection,
+  fetchCollectionGraph,
+  queryCollection,
+  deleteCollectionApi,
   checkHealth,
 };

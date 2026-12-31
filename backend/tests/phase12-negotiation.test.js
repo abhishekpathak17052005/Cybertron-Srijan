@@ -151,10 +151,14 @@ describe("LegalLens 2.0 Phase 12 — AI Contract Negotiation Copilot", () => {
 
   it("buildNegotiationPlaybook marks all amendments as HYPOTHETICAL_DRAFT requiring legal review", () => {
     const pb = buildNegotiationPlaybook({
-      doc: { documentName: "NDA.pdf", clauses: [] },
+      doc: {
+        documentName: "NDA.pdf",
+        clauses: [{ clauseId: "N1", title: "Term", clauseText: "Confidentiality applies for 24 months." }],
+      },
       profile: { role: "freelancer", objectives: ["narrow scope"] },
       acceptedDrafts: [{ clauseId: "N1", proposedText: "Limited to 12 months." }],
     });
+    assert.equal(pb.amendments[0].originalText, "Confidentiality applies for 24 months.");
     assert.equal(pb.amendments[0].evidenceStatus, "HYPOTHETICAL_DRAFT");
     assert.equal(pb.amendments[0].requiresLegalReview, true);
     assert.match(pb.disclaimer, /original contract is unmodified/i);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Download, Loader2, PenLine, Printer, RotateCcw, X } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
 import { requestNegotiationDraft, requestNegotiationPlaybook } from "../services/api";
@@ -32,6 +32,16 @@ export default function Negotiation({ onUpload }: { onUpload: () => void }) {
   const [draft, setDraft] = useState<any | null>(null);
   const [acceptedDrafts, setAcceptedDrafts] = useState<any[]>([]);
   const [history, setHistory] = useState<any[][]>([]);
+
+  // LL-030: Scope negotiation drafts, draft text & undo history strictly to originating sessionId
+  useEffect(() => {
+    setDraft(null);
+    setAcceptedDrafts([]);
+    setHistory([]);
+    setCustomText("");
+    setError(null);
+    setSelectedClauseId(documentData.clauses?.[0]?.clauseId || documentData.clauses?.[0]?.id || "");
+  }, [documentData.sessionId]);
 
   if (!documentData.sessionId) {
     return (

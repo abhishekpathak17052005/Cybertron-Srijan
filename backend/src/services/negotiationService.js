@@ -125,9 +125,26 @@ function validateAiNegotiationOutput(parsed) {
   const alts = parsed.alternatives;
   if (!alts || typeof alts !== "object") return false;
   for (const key of ["conservative", "balanced", "user_favorable"]) {
-    if (!alts[key] || typeof alts[key].wording !== "string" || alts[key].wording.trim().length < 10) {
+    const entry = alts[key];
+    if (!entry || typeof entry !== "object") return false;
+    if (typeof entry.wording !== "string" || entry.wording.trim().length < 10 || entry.wording.length > 4000) {
       return false;
     }
+    if (entry.tradeOffs !== undefined && (typeof entry.tradeOffs !== "string" || entry.tradeOffs.length > 1000)) {
+      return false;
+    }
+  }
+  const validateStringArray = (arr, maxLen = 10, maxItemLen = 500) =>
+    arr === undefined ||
+    (Array.isArray(arr) && arr.length <= maxLen && arr.every((x) => typeof x === "string" && x.length <= maxItemLen));
+  if (!validateStringArray(parsed.concerns)) return false;
+  if (!validateStringArray(parsed.missingInformation)) return false;
+  if (!validateStringArray(parsed.clarifyingQuestions)) return false;
+  if (
+    parsed.recommendedStrategy !== undefined &&
+    !["conservative", "balanced", "user_favorable"].includes(parsed.recommendedStrategy)
+  ) {
+    return false;
   }
   return true;
 }
@@ -229,10 +246,18 @@ Return STRICT JSON:
     : result.alternatives[chosenStrategy]?.wording || result.alternatives.balanced.wording;
 
   // Build multi-clause hypothetical amendment map WITHOUT mutating original session!
+  // LL-029: Reject unknown amendment clauseIds strictly.
+  const validClauseIds = new Set(clauses.map((c) => c.clauseId || c.id));
   const amendmentMap = new Map();
   for (const a of Array.isArray(amendments) ? amendments : []) {
-    if (a?.clauseId && typeof a.proposedText === "string" && a.proposedText.trim()) {
-      amendmentMap.set(a.clauseId, a.proposedText.trim());
+    if (!a?.clauseId) continue;
+    if (!validClauseIds.has(a.clauseId)) {
+      const err = new Error(`Unknown amendment clauseId "${a.clauseId}" in this session.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    if (typeof a.proposedText === "string" && a.proposedText.trim()) {
+      amendmentMap.set(a.clauseId, a.proposedText.trim().slice(0, 4000));
     }
   }
   amendmentMap.set(target.clauseId || target.id, proposedText);
@@ -267,11 +292,16 @@ Return STRICT JSON:
     { userParty: COUNTERPARTY_ROLES.has(safeProfile.role) ? "landlord" : "tenant" }
   );
 
-  // Dependency intelligence: connected clauses & missing corresponding amendments
-  const affectedDependentClauses = Array.isArray(target.connectedClauses)
-    ? target.connectedClauses
-    : target.metadata?.connectedClauses || [];
-
+  // LL-031: Dependency intelligence across ALL selected amendments (not just target clause!)
+  const allDependentIds = new Set();
+  for (const amendedId of amendmentMap.keys()) {
+    const cObj = clauses.find((c) => (c.clauseId || c.id) === amendedId);
+    const deps = Array.isArray(cObj?.connectedClauses)
+      ? cObj.connectedClauses
+      : cObj?.metadata?.connectedClauses || [];
+    for (const dep of deps) allDependentIds.add(dep);
+  }
+  const affectedDependentClauses = Array.from(allDependentIds);
   const missingCorrespondingAmendments = affectedDependentClauses.filter(
     (depId) => !amendmentMap.has(depId)
   );
@@ -330,19 +360,26 @@ Return STRICT JSON:
  * Generate an exportable Negotiation Playbook JSON from accepted draft amendments.
  */
 export function buildNegotiationPlaybook({ doc, profile = {}, acceptedDrafts = [] }) {
-  const safeDrafts = (Array.isArray(acceptedDrafts) ? acceptedDrafts : []).map((d) => ({
-    clauseId: d.clauseId,
-    title: d.title || d.clauseId,
-    strategy: d.strategy || "balanced",
-    originalText: d.originalText || "",
-    proposedText: d.proposedText || "",
-    evidenceStatus: "HYPOTHETICAL_DRAFT",
-    concerns: Array.isArray(d.concerns) ? d.concerns : [],
-    talkingPoints: Array.isArray(d.talkingPoints) ? d.talkingPoints : [],
-    fallbackPosition: d.alternatives?.conservative?.wording || null,
-    missingInformation: Array.isArray(d.missingInformation) ? d.missingInformation : [],
-    requiresLegalReview: true,
-  }));
+  // LL-028: Always resolve originalText strictly from authorized backend session clauses
+  const clauseMap = new Map((doc?.clauses || []).map((c) => [c.clauseId || c.id, c]));
+  const safeDrafts = (Array.isArray(acceptedDrafts) ? acceptedDrafts : [])
+    .filter((d) => d?.clauseId && clauseMap.has(d.clauseId))
+    .map((d) => {
+      const sourceClause = clauseMap.get(d.clauseId);
+      return {
+        clauseId: d.clauseId,
+        title: sourceClause?.title || d.clauseId,
+        strategy: ["conservative", "balanced", "user_favorable"].includes(d.strategy) ? d.strategy : "balanced",
+        originalText: sourceClause?.clauseText || sourceClause?.text || "",
+        proposedText: String(d.proposedText || "").slice(0, 4000),
+        evidenceStatus: "HYPOTHETICAL_DRAFT",
+        concerns: Array.isArray(d.concerns) ? d.concerns.slice(0, 10) : [],
+        talkingPoints: Array.isArray(d.talkingPoints) ? d.talkingPoints.slice(0, 10) : [],
+        fallbackPosition: d.alternatives?.conservative?.wording ? String(d.alternatives.conservative.wording).slice(0, 4000) : null,
+        missingInformation: Array.isArray(d.missingInformation) ? d.missingInformation.slice(0, 10) : [],
+        requiresLegalReview: true,
+      };
+    });
 
   return {
     version: "1.0",

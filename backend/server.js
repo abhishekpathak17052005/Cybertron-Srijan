@@ -16,6 +16,7 @@ import { validateProductionSecrets } from "./src/config/secrets.js";
 import { initAgenda, getAgenda } from "./src/config/agenda.js";
 import authRoutes from "./src/routes/authRoutes.js";
 import documentRoutes from "./src/routes/documentRoutes.js";
+import collectionRoutes from "./src/routes/collectionRoutes.js";
 import chatRoutes from "./src/routes/chatRoutes.js";
 import taskRoutes from "./src/routes/taskRoutes.js";
 import errorHandler from "./src/middleware/errorHandler.js";
@@ -91,6 +92,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/documents/analyze", uploadLimiter);
 app.use("/api/documents/verify-authenticity", uploadLimiter);
 app.use("/api/documents", documentRoutes);
+app.use("/api/collections", collectionRoutes);
 app.use("/api/chat", chatLimiter, chatRoutes);
 app.use("/api/tasks", taskRoutes);
 
