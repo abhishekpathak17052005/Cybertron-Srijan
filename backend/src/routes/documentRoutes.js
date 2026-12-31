@@ -10,6 +10,8 @@ import {
   evaluateSessionCompliance,
   generateNegotiationDraft,
   generateNegotiationPlaybookController,
+  detectDocumentLanguage,
+  translateDocumentClause,
   listDocumentSessions,
 } from "../controllers/analyzeController.js";
 import { verifyAuthenticity } from "../controllers/authenticityController.js";
@@ -37,6 +39,10 @@ router.post("/compliance", evaluateSessionCompliance);
 // Hypothetical Negotiation Draft & Playbook (ownership enforced, never mutates original)
 router.post("/:sessionId/negotiate", generateNegotiationDraft);
 router.post("/:sessionId/negotiate/playbook", generateNegotiationPlaybookController);
+
+// Multilingual language detection & evidence-grounded translation (Phase 14)
+router.post("/detect-language", detectDocumentLanguage);
+router.post("/:sessionId/translate", translateDocumentClause);
 
 // Fetch session data (ownership enforced)
 router.get("/:sessionId", getDocumentSession);

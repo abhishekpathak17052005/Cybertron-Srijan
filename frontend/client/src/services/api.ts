@@ -256,6 +256,17 @@ export async function deleteCollectionApi(collectionId: string) {
   return response.data;
 }
 
+export async function translateDocumentClause(
+  sessionId: string,
+  payload: { clauseId: string; targetLang: "en" | "hi" | "mr"; mode: "simple" | "professional" }
+) {
+  const response = await apiClient.post(
+    `/api/documents/${encodeURIComponent(sessionId)}/translate`,
+    payload
+  );
+  return response.data;
+}
+
 export async function checkHealth() {
   const response = await apiClient.get("/api/health");
   return response.data;
@@ -287,5 +298,6 @@ export default {
   propagateCollectionAmendment,
   queryCollection,
   deleteCollectionApi,
+  translateDocumentClause,
   checkHealth,
 };

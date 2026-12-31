@@ -8,6 +8,7 @@ import {
   Fingerprint,
   FolderOpen,
   GitCompareArrows,
+  Languages,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -31,6 +32,7 @@ import Forensics from "./pages/Forensics";
 import Home from "./pages/Home";
 import KnowledgeGraph from "./pages/KnowledgeGraph";
 import Landing from "./pages/Landing";
+import Multilingual from "./pages/Multilingual";
 import Negotiation from "./pages/Negotiation";
 import Reminders from "./pages/Reminders";
 import Settings from "./pages/Settings";
@@ -49,6 +51,7 @@ const navItems = [
   { label: "Compliance", icon: Scale },
   { label: "Forensics", icon: Fingerprint },
   { label: "Negotiation", icon: PenLine },
+  { label: "Multilingual", icon: Languages },
 ];
 
 // Strictly restricted to dev server only — impossible to bypass auth in production builds
@@ -86,6 +89,7 @@ function AppContent() {
     if (path === "/compliance") return "Compliance";
     if (path === "/forensics") return "Forensics";
     if (path === "/negotiation") return "Negotiation";
+    if (path === "/multilingual") return "Multilingual";
     if (path === "/reminders") return "Reminders";
     if (path === "/settings") return "Settings";
     if (path === "/ai-analyzer") return "AI Analyzer";
@@ -141,6 +145,7 @@ function AppContent() {
       else if (path === "/compliance") setActiveNav("Compliance");
       else if (path === "/forensics") setActiveNav("Forensics");
       else if (path === "/negotiation") setActiveNav("Negotiation");
+      else if (path === "/multilingual") setActiveNav("Multilingual");
       else if (path === "/reminders") setActiveNav("Reminders");
       else if (path === "/settings") setActiveNav("Settings");
       else if (path === "/ai-analyzer") setActiveNav("AI Analyzer");
@@ -256,7 +261,9 @@ function AppContent() {
               ? <Forensics onUpload={() => setShowUpload(true)} />
               : activeNav === "Negotiation"
                 ? <Negotiation onUpload={() => setShowUpload(true)} />
-                : activeNav === "Clause intelligence"
+                : activeNav === "Multilingual"
+                  ? <Multilingual onUpload={() => setShowUpload(true)} />
+                  : activeNav === "Clause intelligence"
                   ? <ClauseIntelligence />
                   : activeNav === "Clause graph"
                     ? <ClauseGraph />

@@ -60,8 +60,10 @@ export default function KnowledgeGraph() {
   const [propResult, setPropResult] = useState<any | null>(null);
   const [propLoading, setPropLoading] = useState(false);
 
-  // LL-036: Discard stale async graph responses when switching collections
+  // LL-036: Discard stale async graph, chat & propagation responses when switching collections
   const graphReqIdRef = useRef(0);
+  const chatReqIdRef = useRef(0);
+  const propReqIdRef = useRef(0);
 
   const refreshLists = async () => {
     try {
@@ -80,13 +82,17 @@ export default function KnowledgeGraph() {
   }, []);
 
   useEffect(() => {
-    // LL-036: Immediately clear all stale state when active collection changes
+    // LL-036: Immediately clear all stale state & invalidate in-flight requests when active collection changes
+    chatReqIdRef.current += 1;
+    propReqIdRef.current += 1;
     setGraphData(null);
     setCollectionDocs([]);
     setSelectedNode(null);
     setSelectedEdge(null);
     setChatAnswer(null);
+    setChatLoading(false);
     setPropResult(null);
+    setPropLoading(false);
     setError(null);
 
     if (!activeCollectionId) return;
@@ -144,19 +150,23 @@ export default function KnowledgeGraph() {
 
   const handleAsk = async () => {
     if (!activeCollectionId || !question.trim()) return;
+    const reqId = ++chatReqIdRef.current;
     setChatLoading(true);
     try {
       const res = await queryCollection(activeCollectionId, question.trim());
+      if (reqId !== chatReqIdRef.current) return;
       setChatAnswer(res);
     } catch (err: any) {
+      if (reqId !== chatReqIdRef.current) return;
       setError(err?.response?.data?.error || "Collection copilot query failed.");
     } finally {
-      setChatLoading(false);
+      if (reqId === chatReqIdRef.current) setChatLoading(false);
     }
   };
 
   const handlePropagate = async () => {
     if (!activeCollectionId || !propSessionId || !propClauseId.trim() || !propText.trim()) return;
+    const reqId = ++propReqIdRef.current;
     setPropLoading(true);
     setError(null);
     try {
@@ -165,12 +175,14 @@ export default function KnowledgeGraph() {
         clauseId: propClauseId.trim(),
         proposedText: propText.trim(),
       });
+      if (reqId !== propReqIdRef.current) return;
       if (res?.success) setPropResult(res.impact);
     } catch (err: any) {
+      if (reqId !== propReqIdRef.current) return;
       setError(err?.response?.data?.error || "Amendment propagation failed.");
       setPropResult(null);
     } finally {
-      setPropLoading(false);
+      if (reqId === propReqIdRef.current) setPropLoading(false);
     }
   };
 

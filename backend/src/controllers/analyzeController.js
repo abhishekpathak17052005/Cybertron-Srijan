@@ -15,6 +15,7 @@ import { compareContractVersions } from "../services/contractDiffEngine.js";
 import { evaluateCompliance } from "../services/complianceEngine.js";
 import { buildEvidenceEnvelope } from "../services/evidenceReliabilityLayer.js";
 import { generateClauseNegotiation, buildNegotiationPlaybook } from "../services/negotiationService.js";
+import { detectLanguage, translateClause } from "../services/languageService.js";
 import { validateFileMagicBytes, sanitizeFilename } from "../utils/fileValidator.js";
 import { prepareTextForExternalAI, enforceImagePrivacyGate } from "../services/aiPrivacyLayer.js";
 import { deleteOwnerSessionHashes } from "../services/forensicMetadataService.js";
@@ -779,6 +780,58 @@ export async function generateNegotiationPlaybookController(req, res) {
   return res.status(200).json({ success: true, sessionId, playbook });
 }
 
+/**
+ * POST /api/documents/detect-language
+ * Automatic Unicode-aware language detection (en / hi / mr / mixed).
+ */
+export async function detectDocumentLanguage(req, res) {
+  const { text = "" } = req.body || {};
+  return res.status(200).json({ success: true, detection: detectLanguage(String(text || "")) });
+}
+
+/**
+ * POST /api/documents/:sessionId/translate
+ * Evidence-grounded clause translation & Legal Literacy Mode explanation (Phase 14).
+ */
+export async function translateDocumentClause(req, res) {
+  const { sessionId } = req.params;
+  const userId = req.user.id;
+  const { clauseId, targetLang = "hi", mode = "simple", redactPii = true } = req.body || {};
+
+  if (!clauseId || typeof clauseId !== "string") {
+    return res.status(400).json({ success: false, error: "clauseId is required." });
+  }
+
+  const doc = documentSessionService.getSession(sessionId);
+  if (!doc) {
+    return res.status(404).json({ success: false, error: "Document session not found or has expired." });
+  }
+  if (doc.ownerId !== userId) {
+    return res.status(403).json({ success: false, error: "Forbidden: You do not have access to this session." });
+  }
+  if (doc.purgeIncomplete) {
+    return res.status(409).json({
+      success: false,
+      code: "PURGE_INCOMPLETE",
+      error: "Cannot translate clauses from a partially purged session.",
+    });
+  }
+
+  const clause = (doc.clauses || []).find((c) => (c.clauseId || c.id) === clauseId);
+  if (!clause) {
+    return res.status(404).json({ success: false, error: `Clause "${clauseId}" not found in this session.` });
+  }
+
+  const translation = await translateClause({
+    clause,
+    targetLang,
+    mode,
+    redactPii: redactPii !== false,
+  });
+
+  return res.status(200).json({ success: true, sessionId, translation });
+}
+
 export default {
   listDocumentSessions,
   analyzeDocument,
@@ -789,5 +842,7 @@ export default {
   evaluateSessionCompliance,
   generateNegotiationDraft,
   generateNegotiationPlaybookController,
+  detectDocumentLanguage,
+  translateDocumentClause,
   _resetSessionCache,
 };
