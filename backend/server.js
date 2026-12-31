@@ -77,13 +77,39 @@ const chatLimiter = createRateLimiter({
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
-// Health Check
+// Health Check (Liveness)
 app.get(["/health", "/api/health"], (_req, res) => {
   res.status(200).json({
     status: "healthy",
     service: "LegalLens Intelligence API",
     uptimeSeconds: Math.floor(process.uptime()),
     databaseConnected: isConnected(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Readiness Check (exposes non-sensitive operational status only)
+app.get("/api/ready", (_req, res) => {
+  const dbReady = isConnected();
+  const isProd = process.env.NODE_ENV === "production";
+  const secretsConfigured = Boolean(
+    process.env.JWT_SECRET?.length >= 24 &&
+    process.env.ACTION_TOKEN_SECRET?.length >= 24 &&
+    process.env.RECEIPT_SIGNING_SECRET?.length >= 24
+  );
+  const ready = isProd ? dbReady && secretsConfigured : true;
+  const mem = process.memoryUsage();
+  return res.status(ready ? 200 : 503).json({
+    ready,
+    environment: isProd ? "production" : process.env.NODE_ENV || "development",
+    databaseConnected: dbReady,
+    authEnforced: isProd || process.env.AUTH_DISABLED !== "true",
+    secretsConfigured: isProd ? secretsConfigured : undefined,
+    memoryMB: {
+      rss: Math.round(mem.rss / 1024 / 1024),
+      heapUsed: Math.round(mem.heapUsed / 1024 / 1024),
+    },
+    uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });
 });

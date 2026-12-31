@@ -4,6 +4,7 @@ import {
   listWorkspacesController,
   createWorkspaceController,
   getWorkspaceController,
+  deleteWorkspaceController,
   inviteMemberController,
   acceptInvitationController,
   revokeMemberController,
@@ -21,6 +22,7 @@ router.get("/", listWorkspacesController);
 router.post("/", createWorkspaceController);
 router.post("/invitations/accept", acceptInvitationController);
 router.get("/:workspaceId", getWorkspaceController);
+router.delete("/:workspaceId", deleteWorkspaceController);
 router.post("/:workspaceId/invite", inviteMemberController);
 router.delete("/:workspaceId/members/:userId", revokeMemberController);
 router.post("/:workspaceId/comments", addCommentController);

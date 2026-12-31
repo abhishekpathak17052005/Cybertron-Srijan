@@ -282,6 +282,11 @@ export async function fetchReviewWorkspace(workspaceId: string) {
   return response.data;
 }
 
+export async function deleteReviewWorkspace(workspaceId: string) {
+  const response = await apiClient.delete(`/api/reviews/${encodeURIComponent(workspaceId)}`);
+  return response.data;
+}
+
 export async function inviteToWorkspace(workspaceId: string, payload: { recipientEmail: string; role: string }) {
   const response = await apiClient.post(`/api/reviews/${encodeURIComponent(workspaceId)}/invite`, payload);
   return response.data;
@@ -355,6 +360,7 @@ export default {
   listReviewWorkspaces,
   createReviewWorkspace,
   fetchReviewWorkspace,
+  deleteReviewWorkspace,
   inviteToWorkspace,
   acceptWorkspaceInvitation,
   revokeWorkspaceMember,

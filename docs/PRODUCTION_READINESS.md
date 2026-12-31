@@ -1,19 +1,23 @@
-# LegalLens 2.0 — Production Readiness Assessment (Updated Phase 11.1)
+# LegalLens 2.0 — Production Readiness Checklist
 
-**Branch:** `fix/legallens-critical-remediation`  
-**Overall Readiness:** **CONDITIONAL — Not yet cleared for production deployment**
+**Overall Decision:** **NO-GO for public production** (GO for controlled local/staging demo)
 
-## Ready / Verified
-- **Authentication default-on:** `AUTH_ENABLED` defaults to `true` in `App.tsx`; `authMiddleware.js` strictly ignores `AUTH_DISABLED` whenever `NODE_ENV === "production"`.
-- **Separated cryptography:** `JWT_SECRET`, `ACTION_TOKEN_SECRET`, and `RECEIPT_SIGNING_SECRET` fail closed in production if missing or under 24 characters.
-- **LL-020..LL-026 remediated:** Active-session purge clears all client state, Digital Twin enforces `VERIFIED_EXACT`, compliance reports `CLAUSE_DETECTED`/`REVIEW_REQUIRED`, reused clause IDs validated by content similarity, Forensics uses explicit 4-state model, cached sessions require `ownerId` + `expiresAt` and revalidate against backend.
-- **Prompt-injection & adversarial screening:** 25-fixture corpus (**4/4**) and 20-fixture adversarial suite (**TP=10, FP=0, FN=0, TN=10**) both pass strict CI thresholds.
-- **Backend automated suite:** **51 / 51 passed** across 11 suites.
-- **Frontend Vitest & TypeScript:** **3 / 3 passed**, **0 TS errors**.
+| Release Gate | Status | Notes |
+|---|---|---|
+| Critical app security fixes (`LL-001`–`LL-049`) | **PASS** | All verified in automated backend tests (`71/71`). |
+| Production secrets fail-closed | **PASS** | Tested in `phase9` and `phase16`. |
+| Production auth enforcement | **PASS** | Local dev bypasses strictly ignored in production builds/runtime. |
+| Dependency vulnerabilities | **FAIL / ACTION REQUIRED** | 13 prod advisories (`5 mod, 4 high, 4 crit`) from `npm audit --omit=dev`. |
+| Live MongoDB Atlas & TTL cleanup | **BLOCKED** | SRV `ECONNREFUSED` in local workspace. |
+| Live Agenda scheduling & cancellation | **BLOCKED** | Requires live Atlas connection. |
+| Live Gemini evaluation | **BLOCKED** | Requires live API quota & human-labeled ground truth. |
+| Playwright browser E2E suite | **BLOCKED** | Not installed in workspace/CI yet. |
+| Performance & load test (full pipeline) | **PARTIAL** | Only `/api/health` measured (`20/20` conc, `31.05ms`); upload/AI load test pending. |
+| Commercial / legal disclaimer review | **PENDING** | Privacy, retention, and non-legal-advice notices require qualified legal review before launch. |
 
-## Remaining Production Blockers
-1. **Live MongoDB Atlas & Agenda verification (`BLOCKED`):** Atlas SRV resolution failed locally; verify persistence, TTL expiry, Agenda cancellation, disconnection/reconnection purge retries, and restart recovery in an isolated live Atlas environment.
-2. **Playwright full browser E2E (`NOT EXECUTED`):** Browser binaries are not installed in this environment; add and execute full multi-account Playwright E2E flows in CI before production sign-off.
-3. **Production secrets provisioning:** Configure strong (≥24 char) `JWT_SECRET`, `ACTION_TOKEN_SECRET`, and `RECEIPT_SIGNING_SECRET` in production.
-4. **Live LLM evaluation:** Benchmark suite evaluates deterministic engines only; separate live Gemini extraction accuracy / latency evaluation is recommended.
-5. **Image PII redaction:** Local pixel-level OCR masking is not implemented; protected mode blocks raw images without explicit consent.
+## Proposed Commercial Tiers (Documentation Only — No Payments Integrated)
+- **Individual (Free):** Single-document analysis, clause risk scorecard, basic plain-language explanations, 24h ephemeral sessions.
+- **Professional / Legal Reviewer:** Multi-document collections, Knowledge Graph, Digital Twin simulations, AI negotiation playbooks, Hindi/Marathi explanations, higher AI quotas.
+- **Team / Enterprise Administration:** Dedicated isolated deployment, SSO/verified email enforcement, Redis/Mongo ephemeral session cluster, audit log export, SLA.
+
+> Feature tiers, AI usage limits, and cost models are draft planning specs only; no payment processor is integrated.

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, Download, Loader2, MessageSquare, Plus, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Download, Loader2, MessageSquare, Plus, ShieldCheck, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
 import {
   acceptWorkspaceInvitation,
   createReviewWorkspace,
+  deleteReviewWorkspace,
   fetchReviewReport,
   fetchReviewWorkspace,
   inviteToWorkspace,
@@ -32,37 +33,74 @@ export default function ReviewWorkspace() {
   const [commentText, setCommentText] = useState("");
   const [proposalText, setProposalText] = useState("");
 
+  // LL-047: Stale-response guards across workspace switches & account/session transitions
+  const detailReqIdRef = useRef(0);
+  const listReqIdRef = useRef(0);
+
   const loadList = async () => {
+    const reqId = ++listReqIdRef.current;
     try {
       const res = await listReviewWorkspaces();
+      if (reqId !== listReqIdRef.current) return;
       const list = res?.workspaces || [];
       setWorkspaces(list);
-      if (!activeId && list[0]) setActiveId(list[0].workspaceId);
+      if (activeId && !list.some((w: any) => w.workspaceId === activeId)) {
+        setActiveId(list[0]?.workspaceId || "");
+      } else if (!activeId && list[0]) {
+        setActiveId(list[0].workspaceId);
+      }
     } catch {
-      // ignore if empty
+      if (reqId !== listReqIdRef.current) return;
+      setWorkspaces([]);
     }
   };
 
   const loadDetail = async (id: string) => {
-    if (!id) { setDetail(null); return; }
-    setLoading(true);
+    const reqId = ++detailReqIdRef.current;
+    setDetail(null);
     setError(null);
+    setNotice(null);
+    setCommentClauseId("");
+    if (!id) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     try {
       const res = await fetchReviewWorkspace(id);
+      if (reqId !== detailReqIdRef.current) return;
       if (res?.success) {
         setDetail(res);
-        if (!commentClauseId && res.clauses?.[0]) setCommentClauseId(res.clauses[0].clauseId);
+        setCommentClauseId(res.clauses?.[0]?.clauseId || "");
       }
     } catch (err: any) {
+      if (reqId !== detailReqIdRef.current) return;
       setError(err?.response?.data?.error || "Unable to load review workspace.");
       setDetail(null);
     } finally {
-      setLoading(false);
+      if (reqId === detailReqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
-  useEffect(() => { loadList(); }, []);
+  useEffect(() => { loadList(); }, [documentData.sessionId]);
   useEffect(() => { loadDetail(activeId); }, [activeId]);
+
+  const handleDeleteWorkspace = async () => {
+    if (!activeId) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteReviewWorkspace(activeId);
+      setDetail(null);
+      setActiveId("");
+      setNotice("Workspace deleted and outstanding invitations invalidated.");
+      await loadList();
+    } catch (err: any) {
+      setError(err?.response?.data?.error || "Unable to delete workspace.");
+    }
+  };
 
   const handleCreate = async () => {
     if (!documentData.sessionId) { setError("Upload a document first to create a review workspace."); return; }
@@ -185,9 +223,16 @@ export default function ReviewWorkspace() {
           <p>Invite authorized reviewers with one-time tokens, discuss clauses, and manage hypothetical amendment approvals.</p>
         </div>
         {ws && (
-          <button className="secondary-button" onClick={handleExportReport}>
-            <Download size={14} /> Export review report
-          </button>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button className="secondary-button" onClick={handleExportReport}>
+              <Download size={14} /> Export review report
+            </button>
+            {myRole === "OWNER" && (
+              <button className="ghost-button" onClick={handleDeleteWorkspace} title="Delete workspace and invalidate all invitations">
+                <Trash2 size={14} /> Delete workspace
+              </button>
+            )}
+          </div>
         )}
       </div>
 

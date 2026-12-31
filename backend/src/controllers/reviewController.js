@@ -33,6 +33,8 @@ export async function inviteMemberController(req, res) {
       workspaceId: req.params.workspaceId,
       ownerId: req.user.id,
       recipientEmail: req.body?.recipientEmail,
+      recipientUserId: req.body?.recipientUserId || null,
+      requireVerifiedEmail: Boolean(req.body?.requireVerifiedEmail),
       role: req.body?.role,
     });
     return res.status(201).json({ success: true, invitation: invite });
@@ -47,10 +49,23 @@ export async function acceptInvitationController(req, res) {
       token: req.body?.token,
       userId: req.user.id,
       userEmail: req.user.email,
+      emailVerified: Boolean(req.user.emailVerified),
     });
     return res.status(200).json({ success: true, ...joined });
   } catch (err) {
     return res.status(err.statusCode || 403).json({ success: false, error: err.message });
+  }
+}
+
+export async function deleteWorkspaceController(req, res) {
+  try {
+    const receipt = reviewService.deleteWorkspace({
+      workspaceId: req.params.workspaceId,
+      ownerId: req.user.id,
+    });
+    return res.status(200).json({ success: true, ...receipt });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ success: false, error: err.message });
   }
 }
 
@@ -123,6 +138,7 @@ export default {
   listWorkspacesController,
   createWorkspaceController,
   getWorkspaceController,
+  deleteWorkspaceController,
   inviteMemberController,
   acceptInvitationController,
   revokeMemberController,
