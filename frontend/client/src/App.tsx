@@ -230,6 +230,7 @@ function AppContent() {
       : activeNav === "Documents"
         ? (
           <Documents
+            activeSessionId={documentData.sessionId}
             onUpload={() => setShowUpload(true)}
             onOpenSession={async (sid) => {
               const ok = await loadSession(sid);
@@ -239,6 +240,7 @@ function AppContent() {
               setCompareIds({ a, b });
               navigate("Comparison");
             }}
+            onPurgedActive={clearActiveDocumentState}
           />
         )
         : activeNav === "Comparison"

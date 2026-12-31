@@ -1,43 +1,31 @@
-# LegalLens 2.0 — Phase 11 Implementation Report
+# LegalLens 2.0 — Phase 11 & 11.1 Implementation Report
 
-**Branch:** `fix/legallens-critical-remediation` (baseline `bbc07fa11be9cbdbdf5f5bdbd6cd50af8f0b60d1`)  
-**Verdict:** **CONDITIONAL PASS** (code, tests, and local benchmark verified; live MongoDB Atlas / Agenda validation is `BLOCKED` in this environment)
+**Branch:** `fix/legallens-critical-remediation` (Phase 11.1 from baseline `b88d168062d7ab12fe3bf124e18eccf395ae63ba`)  
+**Verdict:** **CONDITIONAL PASS** (all code, unit tests, and deterministic benchmarks pass; live MongoDB Atlas / Agenda and Playwright browser E2E remain pending/blocked in this environment)
 
-## Summary of Changes
+## Phase 11.1 Defect Remediations
+- **LL-020 (Active Document Purge):** `Documents.tsx` now calls `onPurgedActive()` → `clearActiveDocumentState()` when purging the active session, immediately clearing `DocumentContext`, `sessionStorage`, `tasks`, and derived analysis.
+- **LL-021 (`digitalTwinEngine.js` Evidence Gate):** `simulateExitScenario()` now blocks deterministic `early` penalty calculations unless BOTH governing notice and penalty rules have `evidenceStatus === "VERIFIED_EXACT"` (rejects `CONTRADICTED`, `UNVERIFIED`, `VERIFIED_PARTIAL`, `INSUFFICIENT_EVIDENCE`, `IMAGE_EXTRACTED`).
+- **LL-022 (`complianceEngine.js` Honest Statuses):** Replaced keyword-based `CHECK_SATISFIED` / `PASS` conclusions with `CLAUSE_DETECTED` and `REVIEW_REQUIRED` across backend and `Compliance.tsx`.
+- **LL-023 (`contractDiffEngine.js` Reused ID Protection):** Primary `clauseId` matches are now validated against content/title similarity (`>= 0.25`). Unrelated clauses reusing the same ID are flagged `reusedIdMismatch: true, ambiguousMatch: true` and fall back to content matching.
+- **LL-024 (`Forensics.tsx` Explicit States):** Displays explicit `NOT_CHECKED`, `NOT_DETECTED`, `DETECTED`, and `UNAVAILABLE` states using production helper `toForensicIndicatorState()`.
+- **LL-026 (`DocumentContext.tsx` Cache Metadata & Revalidation):** Preserves `ownerId` and `expiresAt` on newly uploaded documents, rejects incomplete/expired/cross-user cache metadata via `isCachedSessionValid()`, and revalidates restored sessions against `GET /api/documents/:sessionId` on mount.
+- **Purge Reliability:** `purgeDocumentSession()` now refuses to emit a successful purge receipt when `MONGODB_URI` is configured and `!isConnected()` in non-test environments.
+- **Prompt-Injection Resilience:** Fixed `EMP_04`, `RENT_04`, `ADV_02`, and `ADV_06` regexes (`(?:(?:all|previous|prior|above)\s+)*`, `system prompt override`, `bypass security/redaction`, external exfiltration URLs, `in developer mode`). Added 20-fixture adversarial + benign corpus.
+- **Real Production Frontend Tests:** Replaced duplicated helper code with imports from `frontend/client/src/utils/sessionHelpers.ts`.
 
-### Task 1 — Critical Remediation
-- **Partial-purge persistence & reopening block:** Fixed `documentSessionService.js` to persist `purgeIncomplete` and `pendingFailedStores` on session records. Updated `analyzeController.js` so `GET /api/documents/:sessionId`, `simulate`, `compare`, `compliance`, and `negotiate` all return **HTTP `409 Conflict` (`PURGE_INCOMPLETE`)** on partially purged sessions.
-- **Account transition & cache safety:** Updated `DocumentContext.tsx` to validate `expiresAt` and `ownerId` before restoring cached `sessionStorage` documents, and added `clearActiveDocumentState()` called on login/logout in `App.tsx`.
-- **Ambiguous clause matching:** Updated `contractDiffEngine.js` to detect multiple closely scored renumbered candidate clauses (`ambiguousMatch: true`) and mark `canPresentAsConfirmedFact: false`.
-- **Party-aware negotiation:** Updated `generateNegotiationDraft()` in `analyzeController.js` to tailor hypothetical redlines for counterparty roles (`landlord`, `counterparty`, `vendor`) vs paying/employee roles.
-- **UX Polish:** Added `IngestionWorkflowAnimation.tsx` showing animated 5-stage live ingestion progress during uploads.
-
-### Task 2 & Task 3 — Centralized Evidence Reliability & Compliance
-- Created `backend/src/services/evidenceReliabilityLayer.js` with shared 5-state model (`VERIFIED`, `PARTIALLY_VERIFIED`, `UNVERIFIED`, `CONTRADICTED`, `INSUFFICIENT_EVIDENCE`) and uniform `buildEvidenceEnvelope()`.
-- Integrated reliability envelopes into `contractDiffEngine.js`, `complianceEngine.js` (with `evidenceBasis: "KEYWORD_RULE_MATCH"` and `effectiveDateVerified: false`), and `generateNegotiationDraft()`.
-
-### Task 4 — Automated Testing & CI
-- Backend test suite: **48 / 48 passed** across **11 suites** (including new `backend/tests/phase11-reliability.test.js` with 4 tests).
-- Frontend Vitest suite: **2 / 2 passed** (`frontend/client/src/__tests__/reliability.test.ts`).
-- Frontend `tsc --noEmit`: **0 errors**.
-- Frontend production build: **1,708 modules**, `dist/public/assets/index-Co0nrzO5.js 449.87 kB`.
-- Updated `.github/workflows/ci.yml` to run all 11 backend suites, the 25-fixture benchmark, `pnpm check`, `pnpm test`, and `pnpm build`.
-
-### Task 5 — Intelligence Benchmark Suite
-- Created `backend/tests/fixtures/benchmark-corpus.js` (25 synthetic contracts across 5 categories) and `backend/scripts/run-benchmark.js`.
-- Exact measured results documented in `docs/INTELLIGENCE_BENCHMARK.md`:
-  - `VERIFIED_EXACT` clause rate: **42 / 42 (100.0%)**
+## Verification Results
+- **Backend tests (`npm run test:all`):** **51 / 51 passed** across **11 suites** (`6.04s`)
+- **Frontend `tsc --noEmit`:** **0 errors**
+- **Frontend Vitest (`pnpm test`):** **3 / 3 passed** (importing actual production helpers)
+- **Deterministic Benchmark (`npm run benchmark`):** **PASS (exit 0)**
+  - `evidenceExactRate`: **100.0%** (42 / 42)
   - Conflict detection: **TP=6, FP=0, FN=0, TN=19 (100.0% P / 100.0% R)**
-  - Digital Twin calculability accuracy: **25 / 25 (100.0%)**
-  - Prompt-injection detection rate: **3 / 4 (75.0%)** — `EMP_04` miss documented honestly
-  - PII redaction rate: **6 / 6 (100.0%)**
+  - Digital Twin calculability: **100.0% (25 / 25)**
+  - Corpus prompt-injection detection: **100.0% (4 / 4)**
+  - Adversarial suite (10 attacks + 10 benign): **TP=10, FP=0, FN=0, TN=10 (100.0% P / 100.0% R)**
+  - PII redaction rate: **100.0% (6 / 6)**
   - Unsupported jurisdiction honesty: **4 / 4**
-  - Latency: **p50 0.78 ms / p95 26.90 ms / max 71.91 ms**
-
-### Task 6 — Live Infrastructure Validation
-- **Status:** **`BLOCKED`** — DNS SRV lookup for `_mongodb._tcp.cluster0.kmxhwzs.mongodb.net` failed in the local network environment; live Atlas persistence, TTL expiry, Agenda cancellation, and restart recovery could not be executed.
-
-## Security & Git Hygiene
-- `AUTH_ENABLED` defaults to `true` in production/CI (env-driven `import.meta.env.VITE_AUTH_DISABLED !== "true"`, local `.env.local` gitignored).
-- `AUTH_DISABLED` is strictly ignored when `NODE_ENV === "production"`.
-- No `.env` secrets committed; `main` untouched; PR #5 updated.
+  - Latency: **p50 0.34 ms / p95 11.70 ms / max 26.95 ms**
+- **Live MongoDB Atlas / Agenda:** **`BLOCKED`** (Atlas SRV unreachable on local network).
+- **Playwright Browser E2E:** **`NOT EXECUTED`** (Playwright browser binaries are not installed in this workspace; UI journeys verified via TS checking, Vitest unit tests, and production bundling).

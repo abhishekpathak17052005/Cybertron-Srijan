@@ -109,7 +109,7 @@ describe("LegalLens 2.0 Phase 10 — Complete Product Integration", () => {
       jurisdiction: "IN",
     });
     assert.equal(inReport.applicable, true);
-    assert.ok(inReport.checks.some((c) => c.complianceStatus === "CHECK_SATISFIED"));
+    assert.ok(inReport.checks.some((c) => c.complianceStatus === "CLAUSE_DETECTED"));
     assert.ok(inReport.checks.some((c) => c.complianceStatus === "MISSING_PROVISION"));
   });
 

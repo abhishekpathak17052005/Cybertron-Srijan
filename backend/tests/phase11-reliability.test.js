@@ -7,6 +7,8 @@ import {
   buildEvidenceEnvelope,
 } from "../src/services/evidenceReliabilityLayer.js";
 import { compareContractVersions } from "../src/services/contractDiffEngine.js";
+import { simulateExitScenario } from "../src/services/digitalTwinEngine.js";
+import { evaluateCompliance } from "../src/services/complianceEngine.js";
 import {
   getDocumentSession,
   simulateDocumentScenario,
@@ -169,5 +171,48 @@ describe("LegalLens 2.0 Phase 11 — Reliability & Evidence Intelligence", () =>
     );
     assert.equal(landlordRes.statusCode, 200);
     assert.match(landlordRes.body.draft.proposedText, /enforceable upon written breach/i);
+  });
+
+  it("LL-021: blocks deterministic early-exit calculations for UNVERIFIED or VERIFIED_PARTIAL rules", () => {
+    const partialTwin = {
+      parameters: {
+        noticeWindows: [{ clauseId: "C1", days: 30, page: 1, evidenceStatus: "VERIFIED_PARTIAL" }],
+        penaltyAmounts: [{ clauseId: "C2", raw: "₹20,000", value: 20000, currency: "INR", page: 2, evidenceStatus: "UNVERIFIED" }],
+      },
+      conflicts: [],
+    };
+    const res = simulateExitScenario(partialTwin, { noticeDaysProvided: 10, exitMode: "early" });
+    assert.equal(res.calculable, false);
+    assert.equal(res.estimatedPenalty, null);
+    assert.match(res.reason, /VERIFIED_EXACT/);
+  });
+
+  it("LL-022: compliance uses CLAUSE_DETECTED / REVIEW_REQUIRED instead of PASS conclusions", () => {
+    const report = evaluateCompliance({
+      documentType: "Employment Agreement",
+      jurisdiction: "IN",
+      clauses: [
+        { clauseId: "E1", title: "Notice", clauseText: "30 days written notice required." },
+        { clauseId: "E2", title: "Non-Compete", clauseText: "Post-termination non-compete clause." },
+      ],
+    });
+    assert.ok(report.checks.some((c) => c.complianceStatus === "CLAUSE_DETECTED"));
+    assert.ok(report.checks.some((c) => c.complianceStatus === "REVIEW_REQUIRED"));
+    assert.ok(!report.checks.some((c) => c.status === "PASS"));
+  });
+
+  it("LL-023: detects reused clause ID with unrelated content instead of blindly pairing", () => {
+    const docA = {
+      documentName: "v1.pdf",
+      clauses: [{ clauseId: "CLAUSE_05", title: "Parking Policy", clauseText: "One covered parking slot is assigned to the tenant." }],
+    };
+    const docB = {
+      documentName: "v2.pdf",
+      clauses: [{ clauseId: "CLAUSE_05", title: "Arbitration Jurisdiction", clauseText: "All disputes shall be resolved by arbitration in Mumbai." }],
+    };
+    const diff = compareContractVersions(docA, docB, { userParty: "neutral" });
+    assert.equal(diff.summary.removedCount, 1);
+    assert.equal(diff.summary.addedCount, 1);
+    assert.equal(diff.summary.modifiedCount, 0);
   });
 });

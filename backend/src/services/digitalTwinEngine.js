@@ -280,7 +280,10 @@ export function buildContractDigitalTwin(clauses = [], metadata = {}) {
  * - Returns calculable: false & ambiguous: true with conflicting clauses and alternatives.
  * - Does not assume mutual agreement eliminates liability without an explicit waiver.
  */
-export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exitMode = "early", explicitWaiver = false } = {}) {
+export function simulateExitScenario(
+  digitalTwin,
+  { noticeDaysProvided = 0, exitMode = "early", explicitWaiver = false, allowUnverified = false } = {}
+) {
   const parsedDays = Number(noticeDaysProvided);
   if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 365) {
     return {
@@ -416,13 +419,23 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
     };
   }
 
-  // LL-015: Reject contradicted rules for deterministic calculations
+  // LL-021: Block deterministic calculations unless BOTH governing rules are VERIFIED_EXACT
   const governingNotice = notices[0];
   const governingPenalty = penalties[0];
-  if (
-    governingNotice.evidenceStatus === "CONTRADICTED" ||
-    governingPenalty.evidenceStatus === "CONTRADICTED"
-  ) {
+  const unverifiedStatuses = new Set([
+    "CONTRADICTED",
+    "UNVERIFIED",
+    "VERIFIED_PARTIAL",
+    "INSUFFICIENT_EVIDENCE",
+    "IMAGE_EXTRACTED",
+  ]);
+  const noticeUnverified = !governingNotice.evidenceStatus || unverifiedStatuses.has(governingNotice.evidenceStatus) || governingNotice.evidenceStatus !== "VERIFIED_EXACT";
+  const penaltyUnverified = !governingPenalty.evidenceStatus || unverifiedStatuses.has(governingPenalty.evidenceStatus) || governingPenalty.evidenceStatus !== "VERIFIED_EXACT";
+
+  if ((noticeUnverified || penaltyUnverified) && allowUnverified !== true) {
+    const isContradicted =
+      governingNotice.evidenceStatus === "CONTRADICTED" ||
+      governingPenalty.evidenceStatus === "CONTRADICTED";
     return {
       calculable: false,
       ambiguous: false,
@@ -430,10 +443,12 @@ export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exit
       currency: governingPenalty.currency || "INR",
       requiredNoticeDays: null,
       shortfallDays: null,
-      reason: "Governing notice or penalty rule failed evidence verification (CONTRADICTED). Cannot compute a reliable deterministic penalty.",
+      reason: isContradicted
+        ? "Governing notice or penalty rule failed evidence verification (CONTRADICTED). Cannot compute a reliable deterministic penalty."
+        : `Governing rules lack VERIFIED_EXACT source corroboration (notice: ${governingNotice.evidenceStatus || "MISSING"}, penalty: ${governingPenalty.evidenceStatus || "MISSING"}). Cannot compute a definitive financial outcome.`,
       sources: [
-        { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, evidenceStatus: governingNotice.evidenceStatus },
-        { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, evidenceStatus: governingPenalty.evidenceStatus },
+        { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, evidenceStatus: governingNotice.evidenceStatus || "UNVERIFIED" },
+        { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, evidenceStatus: governingPenalty.evidenceStatus || "UNVERIFIED" },
       ],
       hasConflicts: false,
       requiredInformation: ["Manually verify the exact notice period and penalty clause in the source document."],

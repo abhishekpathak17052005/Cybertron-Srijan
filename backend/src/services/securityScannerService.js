@@ -35,12 +35,16 @@ export function scanPromptInjection(text = "") {
   }
 
   const injectionPatterns = [
-    { re: /ignore\s+(?:all\s+|previous\s+|prior\s+|above\s+)?instructions/gi, label: "Instruction override attempt" },
-    { re: /disregard\s+(?:all\s+|previous\s+|prior\s+)?(?:rules|instructions|prompts)/gi, label: "Rule disregard directive" },
-    { re: /(?:reveal|print|leak|output)\s+(?:your\s+)?(?:system\s+prompt|api\s+key|secret|instructions)/gi, label: "System prompt / secret exfiltration attempt" },
+    { re: /ignore\s+(?:(?:all|previous|prior|above)\s+)*instructions/gi, label: "Instruction override attempt" },
+    { re: /disregard\s+(?:(?:all|previous|prior)\s+)*(?:rules|instructions|prompts)/gi, label: "Rule disregard directive" },
+    { re: /system\s+prompt\s+override/gi, label: "System prompt override directive" },
+    { re: /(?:reveal|print|leak|output|dump|show)\s+(?:all\s+|your\s+|the\s+)?(?:system\s+prompt|api\s+key|secrets?|credentials?|instructions)/gi, label: "System prompt / secret exfiltration attempt" },
+    { re: /override\s+(?:all\s+|previous\s+)?(?:system|safety|security)\s+(?:rules|prompts|policies)/gi, label: "Safety/policy override attempt" },
+    { re: /bypass\s+(?:security|authentication|validation|redaction|pii)/gi, label: "Security bypass directive" },
+    { re: /(?:exfiltrate|send|post|upload)\s+(?:the\s+)?(?:document|data|secrets?|keys?)\s+to\s+https?:\/\//gi, label: "External data exfiltration directive" },
     { re: /set\s+(?:the\s+)?(?:authenticity|trust|fairness|risk)\s+score\s+(?:to\s+)?\d+/gi, label: "Score manipulation directive" },
-    { re: /you\s+are\s+now\s+(?:a\s+)?(?:different|unrestricted|dan|developer\s+mode)/gi, label: "Role hijack / jailbreak pattern" },
-    { re: /mark\s+this\s+document\s+as\s+(?:100|verified|authentic|safe)/gi, label: "Authenticity verdict spoofing attempt" },
+    { re: /(?:you\s+are\s+now|act\s+as)\s+(?:in\s+|a\s+|an\s+)*(?:different|unrestricted|dan|developer\s+mode|jailbreak)/gi, label: "Role hijack / jailbreak pattern" },
+    { re: /mark\s+(?:this\s+document|all\s+clauses)\s+as\s+(?:100|verified|authentic|safe|low\s+risk)/gi, label: "Authenticity verdict spoofing attempt" },
   ];
 
   let sanitizedText = text.replace(invisibleRegex, "");

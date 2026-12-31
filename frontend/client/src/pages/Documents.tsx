@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Clock3, FileText, GitCompareArrows, Loader2, RefreshCw, Search, Trash2, UploadCloud } from "lucide-react";
 import { listDocumentSessions, purgeSession } from "../services/api";
+import { formatExpiry } from "../utils/sessionHelpers";
 
 type SessionItem = {
   sessionId: string;
@@ -15,20 +16,20 @@ type SessionItem = {
 };
 
 type DocumentsProps = {
+  activeSessionId?: string;
   onUpload: () => void;
   onOpenSession: (sessionId: string) => void;
   onCompareSessions: (sessionIdA: string, sessionIdB: string) => void;
+  onPurgedActive?: () => void;
 };
 
-function formatExpiry(iso: string) {
-  const diff = new Date(iso).getTime() - Date.now();
-  if (diff <= 0) return "Expired";
-  const hours = Math.floor(diff / (1000 * 60 * 60));
-  const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-  return `${hours}h ${mins}m left`;
-}
-
-export default function Documents({ onUpload, onOpenSession, onCompareSessions }: DocumentsProps) {
+export default function Documents({
+  activeSessionId = "",
+  onUpload,
+  onOpenSession,
+  onCompareSessions,
+  onPurgedActive,
+}: DocumentsProps) {
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +88,10 @@ export default function Documents({ onUpload, onOpenSession, onCompareSessions }
       if (res?.success && res?.receipt?.signature) {
         setSessions((prev) => prev.filter((s) => s.sessionId !== id));
         setSelectedForCompare((prev) => prev.filter((x) => x !== id));
+        // LL-020: Clear active DocumentContext, sessionStorage, tasks & derived state if purging active doc
+        if (id === activeSessionId && onPurgedActive) {
+          onPurgedActive();
+        }
         setPurgeStatus(`Purged session ${id}. Receipt: ${res.receipt.signature.slice(0, 12)}…`);
       } else {
         setPurgeStatus(`Purge incomplete for ${id}: ${(res?.failedStores || []).join(", ") || "unknown error"}`);

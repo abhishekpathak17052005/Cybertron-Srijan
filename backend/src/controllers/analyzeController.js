@@ -489,6 +489,9 @@ export async function purgeDocumentSession(req, res) {
     if (!failedStores.includes("agenda") && taskIdsToCancel.length > 0) {
       clearedStores.push(`agenda(${new Set(taskIdsToCancel).size})`);
     }
+  } else if (process.env.MONGODB_URI && process.env.NODE_ENV !== "test") {
+    // Never issue a successful purge receipt when a required persistent store is disconnected!
+    failedStores.push("mongodb");
   }
 
   // Never issue a successful purge receipt if any required deletion failed (LL-010, LL-011, LL-012)

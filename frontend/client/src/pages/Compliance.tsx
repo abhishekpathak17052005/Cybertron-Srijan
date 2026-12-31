@@ -4,6 +4,8 @@ import { useDocument } from "../contexts/DocumentContext";
 import { evaluateDocumentCompliance } from "../services/api";
 
 const STATUS_COLORS: Record<string, string> = {
+  CLAUSE_DETECTED: "#a9e088",
+  REVIEW_REQUIRED: "#f5d78a",
   CHECK_SATISFIED: "#a9e088",
   POTENTIAL_ISSUE: "#f5d78a",
   MISSING_PROVISION: "#ff9c92",
@@ -108,13 +110,13 @@ export default function Compliance({ onUpload }: { onUpload: () => void }) {
           ) : (
             <div style={{ display: "grid", gap: "10px" }}>
               {(report.checks || []).map((c: any) => {
-                const statusKey = c.complianceStatus || (c.status === "PASS" ? "CHECK_SATISFIED" : c.status === "MISSING" ? "MISSING_PROVISION" : "POTENTIAL_ISSUE");
+                const statusKey = c.complianceStatus || (c.status === "CLAUSE_DETECTED" ? "CLAUSE_DETECTED" : c.status === "MISSING" ? "MISSING_PROVISION" : "REVIEW_REQUIRED");
                 const color = STATUS_COLORS[statusKey] || "#dce2d5";
                 return (
                   <div key={c.id} style={{ padding: "14px", borderRadius: "10px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.02)" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginBottom: "6px" }}>
                       <strong style={{ fontSize: "14px", display: "inline-flex", alignItems: "center", gap: "7px" }}>
-                        {statusKey === "CHECK_SATISFIED" ? <CheckCircle2 size={15} color={color} /> : <AlertTriangle size={15} color={color} />}
+                        {statusKey === "CLAUSE_DETECTED" ? <CheckCircle2 size={15} color={color} /> : <AlertTriangle size={15} color={color} />}
                         {c.title}
                       </strong>
                       <span style={{ fontFamily: '"DM Mono", monospace', fontSize: "11px", color }}>{statusKey}</span>

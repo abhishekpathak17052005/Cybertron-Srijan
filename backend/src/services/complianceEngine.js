@@ -195,25 +195,25 @@ export function evaluateCompliance({ documentType = "", clauses = [], jurisdicti
 
     if (rule.invertFlag) {
       if (matched) {
-        status = "WARN";
-        complianceStatus = "POTENTIAL_ISSUE";
+        status = "REVIEW_REQUIRED";
+        complianceStatus = "REVIEW_REQUIRED";
         finding = rule.foundText;
         requiresLegalReview = true;
         warnings += 1;
       } else {
-        status = "PASS";
-        complianceStatus = "CHECK_SATISFIED";
+        status = "CLAUSE_DETECTED";
+        complianceStatus = "CLAUSE_DETECTED";
         finding = rule.missingText;
         passed += 1;
       }
     } else if (matched) {
-      status = "PASS";
-      complianceStatus = "CHECK_SATISFIED";
+      status = "CLAUSE_DETECTED";
+      complianceStatus = "CLAUSE_DETECTED";
       finding = rule.foundText;
       passed += 1;
     } else {
-      status = rule.missingSeverity === "WARN" ? "MISSING" : "WARN";
-      complianceStatus = rule.missingSeverity === "WARN" ? "MISSING_PROVISION" : "INSUFFICIENT_EVIDENCE";
+      status = rule.missingSeverity === "WARN" ? "MISSING" : "REVIEW_REQUIRED";
+      complianceStatus = rule.missingSeverity === "WARN" ? "MISSING_PROVISION" : "REVIEW_REQUIRED";
       finding = rule.missingText;
       requiresLegalReview = true;
       missing += 1;
@@ -250,7 +250,7 @@ export function evaluateCompliance({ documentType = "", clauses = [], jurisdicti
     region: region || null,
     category,
     applicable: true,
-    complianceStatus: missing > 0 ? "MISSING_PROVISION" : warnings > 0 ? "POTENTIAL_ISSUE" : "CHECK_SATISFIED",
+    complianceStatus: missing > 0 ? "MISSING_PROVISION" : warnings > 0 ? "REVIEW_REQUIRED" : "CLAUSE_DETECTED",
     supportedJurisdictions: Array.from(SUPPORTED_JURISDICTIONS),
     summary: {
       totalChecks: checks.length,

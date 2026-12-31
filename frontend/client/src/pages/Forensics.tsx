@@ -1,5 +1,6 @@
 import { AlertTriangle, FileSearch, Fingerprint, QrCode, ShieldCheck } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
+import { toForensicIndicatorState } from "../utils/sessionHelpers";
 
 export default function Forensics({ onUpload }: { onUpload: () => void }) {
   const { documentData } = useDocument();
@@ -49,11 +50,11 @@ export default function Forensics({ onUpload }: { onUpload: () => void }) {
         <section className="panel">
           <span className="section-kicker" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><QrCode size={13} /> 02 · Statutory evidence</span>
           <div style={{ marginTop: "12px", fontSize: "13px", display: "grid", gap: "8px" }}>
-            <div><strong>QR decoded:</strong> {statutory.qrDetected ? "Yes" : "No"}</div>
-            <div><strong>Certificate ref:</strong> {statutory.certificateNumber || "Not detected"}</div>
-            <div><strong>Registry domain:</strong> {statutory.registryDomain || "None detected"}</div>
-            <div><strong>Stamp duty:</strong> {statutory.stampAmountPaid || "Not extracted"}</div>
-            <div><strong>Registry verified:</strong> {statutory.verified === true ? "Independently verified" : "Unavailable (not independently verified)"}</div>
+            <div><strong>QR code:</strong> <code>{toForensicIndicatorState(statutory.qrDetected)}</code></div>
+            <div><strong>Certificate ref:</strong> {statutory.certificateNumber || <code>NOT_DETECTED</code>}</div>
+            <div><strong>Registry domain:</strong> {statutory.registryDomain || <code>NOT_DETECTED</code>}</div>
+            <div><strong>Stamp duty:</strong> {statutory.stampAmountPaid || <code>UNAVAILABLE</code>}</div>
+            <div><strong>Registry verification:</strong> <code>{statutory.verified === true ? "DETECTED" : "UNAVAILABLE"}</code></div>
             <p style={{ margin: "4px 0 0", fontSize: "12px", color: "#9ba296" }}>{statutory.details || "No statutory evidence details available."}</p>
           </div>
         </section>
@@ -62,9 +63,9 @@ export default function Forensics({ onUpload }: { onUpload: () => void }) {
         <section className="panel">
           <span className="section-kicker" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FileSearch size={13} /> 03 · Structural integrity</span>
           <div style={{ marginTop: "12px", fontSize: "13px", display: "grid", gap: "8px" }}>
-            <div><strong>Creator / Producer:</strong> {[metadata.creator, metadata.producer].filter(Boolean).join(" / ") || "Not present"}</div>
-            <div><strong>Incremental saves:</strong> {metadata.incrementalUpdates ?? "N/A"}</div>
-            <div><strong>Digital signature marker:</strong> {metadata.hasDigitalSignature ? "Detected (CA chain not verified offline)" : "Not detected"}</div>
+            <div><strong>Creator / Producer:</strong> {[metadata.creator, metadata.producer].filter(Boolean).join(" / ") || <code>UNAVAILABLE</code>}</div>
+            <div><strong>Incremental saves:</strong> {typeof metadata.incrementalUpdates === "number" ? metadata.incrementalUpdates : <code>NOT_CHECKED</code>}</div>
+            <div><strong>Digital signature marker:</strong> <code>{toForensicIndicatorState(metadata.hasDigitalSignature)}</code> {metadata.hasDigitalSignature ? "(CA chain not verified offline)" : ""}</div>
             {Array.isArray(metadata.findings) && metadata.findings.map((f: string, idx: number) => (
               <div key={idx} style={{ fontSize: "12px", color: "#b7bcb2" }}>• {f}</div>
             ))}
@@ -75,9 +76,9 @@ export default function Forensics({ onUpload }: { onUpload: () => void }) {
         <section className="panel">
           <span className="section-kicker" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><AlertTriangle size={13} /> 04 · Semantic consistency</span>
           <div style={{ marginTop: "12px", fontSize: "13px", display: "grid", gap: "8px" }}>
-            <div><strong>Chronology sound:</strong> {semantics.chronologySound === true ? "Consistent" : semantics.chronologySound === false ? "Anomaly detected" : "Insufficient evidence"}</div>
-            <div><strong>Parties matched:</strong> {semantics.partiesMatched === true ? "Matched" : semantics.partiesMatched === false ? "Mismatch indicator" : "Insufficient evidence"}</div>
-            <div><strong>Witness count:</strong> {semantics.witnessesFound ?? "Insufficient evidence"}</div>
+            <div><strong>Chronology anomaly:</strong> <code>{semantics.chronologySound === false ? "DETECTED" : semantics.chronologySound === true ? "NOT_DETECTED" : "NOT_CHECKED"}</code></div>
+            <div><strong>Party mismatch:</strong> <code>{semantics.partiesMatched === false ? "DETECTED" : semantics.partiesMatched === true ? "NOT_DETECTED" : "NOT_CHECKED"}</code></div>
+            <div><strong>Witness attestations:</strong> {typeof semantics.witnessesFound === "number" ? semantics.witnessesFound : <code>UNAVAILABLE</code>}</div>
             <p style={{ margin: "4px 0 0", fontSize: "12px", color: "#9ba296" }}>{semantics.details || "No semantic consistency notes available."}</p>
           </div>
         </section>
@@ -88,8 +89,8 @@ export default function Forensics({ onUpload }: { onUpload: () => void }) {
         <span className="section-kicker" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Fingerprint size={13} /> 05 · Visual forensics (ELA indicator)</span>
         <div style={{ marginTop: "12px", display: "flex", gap: "20px", flexWrap: "wrap", alignItems: "flex-start" }}>
           <div style={{ flex: "1 1 280px", fontSize: "13px", display: "grid", gap: "8px" }}>
-            <div><strong>Anomaly alert:</strong> {forensics.tamperAlert ? "Localized compression variance spike (review visually)" : "No localized spike detected"}</div>
-            <div><strong>Avg / Max delta:</strong> {forensics.avgCompressionDelta ?? "N/A"} / {forensics.maxCompressionDiscrepancy ?? "N/A"}</div>
+            <div><strong>ELA anomaly:</strong> <code>{toForensicIndicatorState(forensics.tamperAlert, { unavailable: forensics.elaPassed === null || forensics.elaPassed === undefined })}</code></div>
+            <div><strong>Avg / Max delta:</strong> {forensics.avgCompressionDelta ?? <code>UNAVAILABLE</code>} / {forensics.maxCompressionDiscrepancy ?? <code>UNAVAILABLE</code>}</div>
             <p style={{ margin: 0, fontSize: "12.5px", color: "#9ba296" }}>{forensics.details || "Error Level Analysis is an indicator only and cannot prove forgery on its own."}</p>
           </div>
           {forensics.elaHeatmapDataUrl && (

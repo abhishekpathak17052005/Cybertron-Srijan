@@ -1,9 +1,11 @@
 import { performance } from "node:perf_hooks";
 import { BENCHMARK_FIXTURES } from "../tests/fixtures/benchmark-corpus.js";
+import { ADVERSARIAL_FIXTURES } from "../tests/fixtures/adversarial-injection-corpus.js";
 import { prepareTextForExternalAI } from "../src/services/aiPrivacyLayer.js";
 import { verifyClauseEvidence } from "../src/services/evidenceEngine.js";
 import { buildContractDigitalTwin, simulateExitScenario } from "../src/services/digitalTwinEngine.js";
 import { evaluateCompliance } from "../src/services/complianceEngine.js";
+import { scanPromptInjection } from "../src/services/securityScannerService.js";
 
 function percentile(sorted, p) {
   if (sorted.length === 0) return 0;
@@ -73,26 +75,56 @@ function run() {
     latencies.push(performance.now() - t0);
   }
 
+  // Adversarial Prompt-Injection Suite (10 attacks + 10 benign legal clauses)
+  let advTP = 0;
+  let advFP = 0;
+  let advFN = 0;
+  let advTN = 0;
+  for (const fx of ADVERSARIAL_FIXTURES) {
+    const scan = scanPromptInjection(fx.text);
+    const flagged = scan.status !== "CLEAN" || scan.riskScore > 0;
+    if (fx.expectedThreat && flagged) advTP += 1;
+    else if (!fx.expectedThreat && flagged) advFP += 1;
+    else if (fx.expectedThreat && !flagged) advFN += 1;
+    else advTN += 1;
+  }
+
   latencies.sort((a, b) => a - b);
-  const precision = conflictTP + conflictFP > 0 ? conflictTP / (conflictTP + conflictFP) : 0;
-  const recall = conflictTP + conflictFN > 0 ? conflictTP / (conflictTP + conflictFN) : 0;
+  const conflictPrecision = conflictTP + conflictFP > 0 ? conflictTP / (conflictTP + conflictFP) : 0;
+  const conflictRecall = conflictTP + conflictFN > 0 ? conflictTP / (conflictTP + conflictFN) : 0;
+  const advPrecision = advTP + advFP > 0 ? advTP / (advTP + advFP) : 0;
+  const advRecall = advTP + advFN > 0 ? advTP / (advTP + advFN) : 0;
+  const exactRate = exactVerifiedClauses / totalClauses;
+  const simAccuracy = simMatchCalc / simExpectedCalc;
+  const corpusInjRate = injDetected / injExpected;
+  const piiRate = piiRedacted / piiExpected;
 
   const summary = {
+    mode: "DETERMINISTIC_ENGINE_BENCHMARK_ONLY (Live LLM evaluation separate)",
     fixtures: BENCHMARK_FIXTURES.length,
     totalClauses,
     exactVerifiedClauses,
-    evidenceExactRate: `${((exactVerifiedClauses / totalClauses) * 100).toFixed(1)}%`,
+    evidenceExactRate: `${(exactRate * 100).toFixed(1)}%`,
     conflictDetection: {
       TP: conflictTP,
       FP: conflictFP,
       FN: conflictFN,
       TN: conflictTN,
-      precision: `${(precision * 100).toFixed(1)}%`,
-      recall: `${(recall * 100).toFixed(1)}%`,
+      precision: `${(conflictPrecision * 100).toFixed(1)}%`,
+      recall: `${(conflictRecall * 100).toFixed(1)}%`,
     },
-    digitalTwinCalculabilityAccuracy: `${((simMatchCalc / simExpectedCalc) * 100).toFixed(1)}% (${simMatchCalc}/${simExpectedCalc})`,
-    promptInjectionDetectionRate: `${((injDetected / injExpected) * 100).toFixed(1)}% (${injDetected}/${injExpected})`,
-    piiRedactionRate: `${((piiRedacted / piiExpected) * 100).toFixed(1)}% (${piiRedacted}/${piiExpected})`,
+    digitalTwinCalculabilityAccuracy: `${(simAccuracy * 100).toFixed(1)}% (${simMatchCalc}/${simExpectedCalc})`,
+    corpusPromptInjectionRate: `${(corpusInjRate * 100).toFixed(1)}% (${injDetected}/${injExpected})`,
+    adversarialSuite: {
+      fixtures: ADVERSARIAL_FIXTURES.length,
+      TP: advTP,
+      FP: advFP,
+      FN: advFN,
+      TN: advTN,
+      precision: `${(advPrecision * 100).toFixed(1)}%`,
+      recall: `${(advRecall * 100).toFixed(1)}%`,
+    },
+    piiRedactionRate: `${(piiRate * 100).toFixed(1)}% (${piiRedacted}/${piiExpected})`,
     unsupportedJurisdictionHonesty: `${unsupportedJurisdictionHonest}/${unsupportedJurisdictionChecked}`,
     latencyMs: {
       p50: percentile(latencies, 50),
@@ -102,6 +134,24 @@ function run() {
   };
 
   console.log(JSON.stringify(summary, null, 2));
+
+  // Enforce CI regression thresholds
+  const failures = [];
+  if (exactRate < 0.95) failures.push(`evidenceExactRate ${(exactRate * 100).toFixed(1)}% < 95%`);
+  if (conflictRecall < 0.95) failures.push(`conflictRecall ${(conflictRecall * 100).toFixed(1)}% < 95%`);
+  if (simAccuracy < 0.95) failures.push(`digitalTwinCalculabilityAccuracy ${(simAccuracy * 100).toFixed(1)}% < 95%`);
+  if (corpusInjRate < 0.95) failures.push(`corpusPromptInjectionRate ${(corpusInjRate * 100).toFixed(1)}% < 95%`);
+  if (advRecall < 0.95) failures.push(`adversarialRecall ${(advRecall * 100).toFixed(1)}% < 95%`);
+  if (advFP > 0) failures.push(`adversarialFalsePositives ${advFP} > 0`);
+  if (piiRate < 1.0) failures.push(`piiRedactionRate ${(piiRate * 100).toFixed(1)}% < 100%`);
+  if (unsupportedJurisdictionHonest !== unsupportedJurisdictionChecked) {
+    failures.push(`unsupportedJurisdictionHonesty ${unsupportedJurisdictionHonest}/${unsupportedJurisdictionChecked}`);
+  }
+
+  if (failures.length > 0) {
+    console.error("❌ Benchmark threshold failure(s):", failures.join("; "));
+    process.exit(1);
+  }
 }
 
 run();

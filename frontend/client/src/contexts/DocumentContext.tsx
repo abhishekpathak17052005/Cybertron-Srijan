@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import api, { analyzeDocument, queryChat, getTasks, toggleTask, createTask, purgeSession, getDocumentSession } from "../services/api";
+import { isCachedSessionValid } from "../utils/sessionHelpers";
 
 export interface ClauseItem {
   id: string;
@@ -132,6 +133,8 @@ export interface DocumentData {
   documentName: string;
   documentType: string;
   sessionId: string;
+  ownerId?: string;
+  expiresAt?: string;
   authenticityAudit?: AuthenticityAudit;
   securityReport?: SecurityReport;
   evidenceSummary?: {
@@ -304,19 +307,17 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (cached) {
       try {
         const parsed = JSON.parse(cached);
-        // Validate expiry & active session owner before restoring cached document (Phase 11 Task 1)
-        const expiresAtMs = parsed?.expiresAt ? new Date(parsed.expiresAt).getTime() : null;
-        if (expiresAtMs && Date.now() >= expiresAtMs) {
+        let activeUserId: string | null = null;
+        try {
+          const savedUserRaw = localStorage.getItem("legallens_user");
+          if (savedUserRaw) activeUserId = JSON.parse(savedUserRaw)?.id || null;
+        } catch {
+          activeUserId = null;
+        }
+        // Strictly reject incomplete, expired, or cross-user cached sessions (LL-026)
+        if (!isCachedSessionValid(parsed, activeUserId)) {
           sessionStorage.removeItem("legallens_active_doc");
           return emptyDocumentData;
-        }
-        const savedUserRaw = localStorage.getItem("legallens_user");
-        if (savedUserRaw && parsed?.ownerId) {
-          const savedUser = JSON.parse(savedUserRaw);
-          if (savedUser?.id && parsed.ownerId !== savedUser.id) {
-            sessionStorage.removeItem("legallens_active_doc");
-            return emptyDocumentData;
-          }
         }
         return parsed;
       } catch {
@@ -333,14 +334,29 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [uploadStage, setUploadStage] = useState("");
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Sync tasks from backend on mount
+  // Revalidate restored session against backend & sync tasks (LL-026)
   useEffect(() => {
-    if (!sessionId) { setTasks([]); return; } getTasks(sessionId).then((res) => {
-        if (res.success && Array.isArray(res.tasks)) {
-          setTasks(res.tasks);
-        }
+    if (!sessionId) { setTasks([]); return; }
+    let cancelled = false;
+    getDocumentSession(sessionId)
+      .then(() => {
+        if (cancelled) return;
+        return getTasks(sessionId).then((res) => {
+          if (!cancelled && res.success && Array.isArray(res.tasks)) {
+            setTasks(res.tasks);
+          }
+        });
       })
-      .catch(() => {});
+      .catch((err) => {
+        const status = err?.response?.status;
+        if (!cancelled && (status === 401 || status === 403 || status === 404 || status === 409)) {
+          sessionStorage.removeItem("legallens_active_doc");
+          setDocumentData(emptyDocumentData);
+          setSessionId("");
+          setTasks([]);
+        }
+      });
+    return () => { cancelled = true; };
   }, [sessionId]);
 
   const uploadDocument = async (
@@ -396,6 +412,8 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           documentName: res.documentName || file.name,
           documentType: res.documentType || "Analyzed Contract",
           sessionId: res.sessionId,
+          ownerId: res.ownerId,
+          expiresAt: res.expiresAt,
           authenticityAudit: res.authenticityAudit || documentData.authenticityAudit,
           securityReport: res.securityReport,
           evidenceSummary: res.evidenceSummary,

@@ -64,14 +64,30 @@ export function compareContractVersions(docA, docB, { userParty = "neutral" } = 
     const keyA = normalizeKey(cA.clauseId || cA.id || cA.title);
     const textA = cA.clauseText || cA.text || "";
 
-    // 1. Primary match by normalized clauseId
-    let matchIdx = clausesB.findIndex(
+    // 1. Primary match by normalized clauseId — VALIDATED against content/title similarity (LL-023)
+    let matchIdx = -1;
+    let renumbered = false;
+    let ambiguousMatch = false;
+    let reusedIdMismatch = false;
+
+    const idMatchIdx = clausesB.findIndex(
       (cB, idx) => !matchedBIndices.has(idx) && normalizeKey(cB.clauseId || cB.id || cB.title) === keyA
     );
-    let renumbered = false;
+    if (idMatchIdx !== -1) {
+      const candidateB = clausesB[idMatchIdx];
+      const titleSim = computeSimilarity(cA.title || "", candidateB.title || "");
+      const textSim = computeSimilarity(textA, candidateB.clauseText || candidateB.text || "");
+      const idContentSim = Math.max(textSim, titleSim * 0.45 + textSim * 0.55);
+      if (idContentSim >= 0.25) {
+        matchIdx = idMatchIdx;
+      } else {
+        // Reused ID detected with unrelated content! Do not blindly pair.
+        reusedIdMismatch = true;
+        ambiguousMatch = true;
+      }
+    }
 
-    // 2. Secondary match by title + content similarity (handles renumbered/reordered & detects ambiguous duplicate matches!)
-    let ambiguousMatch = false;
+    // 2. Secondary match by title + content similarity (handles renumbered/reordered & ambiguous duplicates)
     if (matchIdx === -1) {
       let bestScore = 0;
       let secondBestScore = 0;
@@ -135,6 +151,7 @@ export function compareContractVersions(docA, docB, { userParty = "neutral" } = 
           afterClauseId: cB.clauseId || cB.id,
           renumbered,
           ambiguousMatch,
+          reusedIdMismatch,
           title: cB.title || cA.title,
           category: cB.category || cA.category || "General",
           status: "MODIFIED",
