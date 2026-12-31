@@ -39,10 +39,13 @@ describe("LegalLens 2.0 Phase 14 — Multilingual Legal Intelligence", () => {
       if (det.language === fx.lang) correct += 1;
       else misses.push(`${fx.id}: expected=${fx.lang} got=${det.language}`);
     }
-    assert.ok(correct >= 27, `Expected >=27/30 language detections, got ${correct}/30 (${misses.join(", ")})`);
+    assert.equal(correct, 30, `Expected 30/30 language detections, got ${correct}/30 (${misses.join(", ")})`);
   });
 
-  it("detects missing numbers in translations and never grants VERIFIED_EXACT to AI translations", async () => {
+  it("LL-039/LL-040: checks Devanagari digits, added numbers, negation flips, and marks fallback TRANSLATION_UNAVAILABLE", async () => {
+    assert.equal(checkNumericPreservation("Notice 30 days", "सूचना ३० दिन").preserved, true);
+    assert.equal(checkNumericPreservation("Payment must be made in 30 days", "Payment must not be made in 30 days").preserved, false);
+    assert.equal(checkNumericPreservation("Notice 30 days", "Notice 30 days penalty 5000").preserved, false);
     assert.equal(checkNumericPreservation("Notice 60 days, penalty ₹20,000", "सूचना 60 दिन, जुर्माना 20000").preserved, true);
     assert.equal(checkNumericPreservation("Notice 60 days, penalty ₹20,000", "सूचना 30 दिन").preserved, false);
 
@@ -56,12 +59,12 @@ describe("LegalLens 2.0 Phase 14 — Multilingual Legal Intelligence", () => {
 
     const hi = await translateClause({ clause, targetLang: "hi", mode: "simple", useGemini: false });
     assert.equal(hi.originalEvidenceStatus, "VERIFIED_EXACT");
-    assert.equal(hi.evidenceStatus, "AI_TRANSLATION_UNVERIFIED");
+    assert.equal(hi.evidenceStatus, "TRANSLATION_UNAVAILABLE");
     assert.equal(hi.numericPreservation.preserved, true);
     assert.ok(hi.relevantGlossary.length >= 4);
 
     const mr = await translateClause({ clause, targetLang: "mr", mode: "simple", useGemini: false });
-    assert.equal(mr.evidenceStatus, "AI_TRANSLATION_UNVERIFIED");
+    assert.equal(mr.evidenceStatus, "TRANSLATION_UNAVAILABLE");
     assert.ok(LEGAL_GLOSSARY.every((g) => g.en && g.hi && g.mr));
   });
 
@@ -99,6 +102,6 @@ describe("LegalLens 2.0 Phase 14 — Multilingual Legal Intelligence", () => {
     );
     assert.equal(ok.statusCode, 200);
     assert.equal(ok.body.translation.targetLanguage, "mr");
-    assert.equal(ok.body.translation.evidenceStatus, "AI_TRANSLATION_UNVERIFIED");
+    assert.equal(ok.body.translation.evidenceStatus, "TRANSLATION_UNAVAILABLE");
   });
 });

@@ -22,6 +22,8 @@ const MARATHI_MARKERS = [
   "आहे", "नाही", "किंवा", "करार", "असेल", "त्यामुळे", "च्या", "मध्ये", "किंमत",
   "देण्यात", "द्यावी", "संपवायचा", "झाल्यास", "त्याने", "आवश्यक", "भाडेकरू", "घरमालक",
   "सूचना", "दंड", "परत", "राहील", "लागेल", "केल्यास", "हक्क", "जबाबदारी",
+  "परवानगी", "कोणालाही", "कोणताही", "कोणाशीही", "वापरण्यास", "देऊ नये", "लवादाद्वारे",
+  "निवाडा", "करण्यात येईल", "माहिती", "करण्याची", "जागा",
 ];
 
 const HINDI_MARKERS = [
@@ -120,22 +122,43 @@ export function detectLanguage(text = "") {
   };
 }
 
+const DEVANAGARI_DIGITS = {
+  "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+  "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+};
+
+function normalizeDigits(text = "") {
+  return String(text || "").replace(/[०-९]/g, (d) => DEVANAGARI_DIGITS[d] || d);
+}
+
 /**
- * Extract numeric tokens (amounts, days, percentages) to verify translation preservation.
+ * Extract numeric tokens (ASCII + Devanagari digits) to verify translation preservation (LL-039).
  */
 export function extractNumericTokens(text = "") {
-  const matches = String(text || "").match(/\d[\d,]*(?:\.\d+)?/g) || [];
+  const normalized = normalizeDigits(text);
+  const matches = normalized.match(/\d[\d,]*(?:\.\d+)?/g) || [];
   return [...new Set(matches.map((m) => m.replace(/,/g, "")))];
+}
+
+function hasNegation(text = "") {
+  return /\b(?:not|never|no|cannot|prohibited|forbidden)\b|नहीं|नाही|मना/i.test(String(text || ""));
 }
 
 export function checkNumericPreservation(originalText = "", translatedText = "") {
   const orig = extractNumericTokens(originalText);
-  const trans = new Set(extractNumericTokens(translatedText));
-  const missing = orig.filter((n) => !trans.has(n));
+  const transArr = extractNumericTokens(translatedText);
+  const origSet = new Set(orig);
+  const transSet = new Set(transArr);
+  const missing = orig.filter((n) => !transSet.has(n));
+  const added = transArr.filter((n) => !origSet.has(n));
+  const negationMismatch = hasNegation(originalText) !== hasNegation(translatedText);
+
   return {
-    preserved: missing.length === 0,
+    preserved: missing.length === 0 && added.length === 0 && !negationMismatch,
     originalNumbers: orig,
     missingNumbers: missing,
+    addedNumbers: added,
+    negationMismatch,
   };
 }
 
@@ -245,9 +268,13 @@ ${prep.safeText.slice(0, 3500)}
     translatedText,
     simpleExplanation,
     // CRITICAL: AI translations NEVER inherit VERIFIED_EXACT evidence status!
-    evidenceStatus: lang === sourceLangInfo.language && provider === "DETERMINISTIC_FALLBACK"
-      ? (clause?.evidence?.status || "UNVERIFIED")
-      : "AI_TRANSLATION_UNVERIFIED",
+    // LL-040: Untranslated cross-language fallback is explicitly marked TRANSLATION_UNAVAILABLE.
+    evidenceStatus:
+      lang === sourceLangInfo.language && provider === "DETERMINISTIC_FALLBACK"
+        ? (clause?.evidence?.status || "UNVERIFIED")
+        : provider === "DETERMINISTIC_FALLBACK"
+        ? "TRANSLATION_UNAVAILABLE"
+        : "AI_TRANSLATION_UNVERIFIED",
     numericPreservation: numericCheck,
     uncertainty: numericCheck.preserved
       ? "Translated explanations are for comprehension only and are not legally authoritative replacements for the original contract."

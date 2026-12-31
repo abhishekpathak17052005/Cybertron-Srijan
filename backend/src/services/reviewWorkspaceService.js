@@ -1,0 +1,357 @@
+/**
+ * Secure Collaborative Legal Review Workspace Service (LegalLens 2.0 Phase 15)
+ *
+ * Security & Privacy Architecture:
+ * - Four explicit RBAC roles: OWNER, LEGAL_REVIEWER, COLLABORATOR, VIEWER.
+ * - LEGAL_REVIEWER explicitly carries no implication of verified professional credentials.
+ * - Workspace TTL is strictly capped by the underlying document session's expiresAt.
+ * - Cryptographically secure one-time invitation tokens bound to recipient email & expiry.
+ * - Immediate access revocation removes membership and denies all subsequent requests.
+ * - Minimized activity trail (no raw documents, clause text, or confidential comments).
+ * - Amendment approval state machine produces HYPOTHETICAL_DRAFT decisions only.
+ */
+
+import crypto from "node:crypto";
+import { nanoid } from "nanoid";
+import documentSessionService from "./documentSessionService.js";
+
+export const ROLES = Object.freeze({
+  OWNER: "OWNER",
+  LEGAL_REVIEWER: "LEGAL_REVIEWER",
+  COLLABORATOR: "COLLABORATOR",
+  VIEWER: "VIEWER",
+});
+
+export const PROPOSAL_STATES = Object.freeze([
+  "DRAFT",
+  "SUBMITTED",
+  "UNDER_REVIEW",
+  "CHANGES_REQUESTED",
+  "ACCEPTED_FOR_DRAFT",
+  "REJECTED",
+  "WITHDRAWN",
+]);
+
+const ALLOWED_TRANSITIONS = Object.freeze({
+  DRAFT: ["SUBMITTED", "WITHDRAWN"],
+  SUBMITTED: ["UNDER_REVIEW", "WITHDRAWN"],
+  UNDER_REVIEW: ["CHANGES_REQUESTED", "ACCEPTED_FOR_DRAFT", "REJECTED", "WITHDRAWN"],
+  CHANGES_REQUESTED: ["SUBMITTED", "WITHDRAWN"],
+  ACCEPTED_FOR_DRAFT: [],
+  REJECTED: [],
+  WITHDRAWN: [],
+});
+
+const ROLE_PERMISSIONS = Object.freeze({
+  OWNER: new Set(["READ", "COMMENT", "PROPOSE", "REVIEW", "APPROVE", "INVITE", "REVOKE", "EXPORT", "DELETE"]),
+  LEGAL_REVIEWER: new Set(["READ", "COMMENT", "PROPOSE", "REVIEW", "EXPORT"]),
+  COLLABORATOR: new Set(["READ", "COMMENT", "PROPOSE"]),
+  VIEWER: new Set(["READ"]),
+});
+
+const MAX_WORKSPACES = 50;
+const MAX_ACTIVITY_EVENTS = 200;
+const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
+
+const workspaces = new Map();
+const invitations = new Map(); // token -> invite record
+
+export function hasPermission(role, permission) {
+  return Boolean(ROLE_PERMISSIONS[role]?.has(permission));
+}
+
+function recordActivity(ws, { actorId, action, documentSessionId = null, prevState = null, nextState = null }) {
+  ws.activity.push({
+    id: `act_${nanoid(8)}`,
+    actorId,
+    action,
+    workspaceId: ws.workspaceId,
+    documentSessionId,
+    prevState,
+    nextState,
+    timestamp: new Date().toISOString(),
+  });
+  if (ws.activity.length > MAX_ACTIVITY_EVENTS) {
+    ws.activity.splice(0, ws.activity.length - MAX_ACTIVITY_EVENTS);
+  }
+}
+
+function pruneExpiredWorkspaces(now = Date.now()) {
+  for (const [id, ws] of workspaces.entries()) {
+    const doc = documentSessionService.getSession(ws.sessionId);
+    if (!doc || doc.purgeIncomplete || now >= ws.expiresAt) {
+      workspaces.delete(id);
+    }
+  }
+  for (const [token, inv] of invitations.entries()) {
+    if (inv.used || now >= inv.expiresAt || !workspaces.has(inv.workspaceId)) {
+      invitations.delete(token);
+    }
+  }
+}
+
+function getMemberRole(ws, userId) {
+  const m = ws.members.find((x) => x.userId === userId);
+  return m ? m.role : null;
+}
+
+function assertAuthorized(workspaceId, userId, permission) {
+  pruneExpiredWorkspaces();
+  const ws = workspaces.get(workspaceId);
+  if (!ws) throw Object.assign(new Error("Review workspace not found, expired, or underlying document was purged."), { statusCode: 404 });
+
+  const role = getMemberRole(ws, userId);
+  if (!role) throw Object.assign(new Error("Forbidden: You are not an active member of this workspace."), { statusCode: 403 });
+  if (permission && !hasPermission(role, permission)) {
+    throw Object.assign(new Error(`Forbidden: Role "${role}" lacks "${permission}" permission.`), { statusCode: 403 });
+  }
+  return { ws, role };
+}
+
+export function createWorkspace({ ownerId, ownerEmail, name, sessionId }) {
+  pruneExpiredWorkspaces();
+  const doc = documentSessionService.getSession(sessionId);
+  if (!doc) throw Object.assign(new Error("Document session not found or expired."), { statusCode: 404 });
+  if (doc.ownerId !== ownerId) throw Object.assign(new Error("Forbidden: Only the document owner can create a review workspace."), { statusCode: 403 });
+  if (doc.purgeIncomplete) throw Object.assign(new Error("Cannot create a workspace for a partially purged session."), { statusCode: 409 });
+
+  if (workspaces.size >= MAX_WORKSPACES) {
+    throw Object.assign(new Error("Maximum workspace capacity reached."), { statusCode: 429 });
+  }
+
+  const workspaceId = `rws_${Date.now()}_${nanoid(6)}`;
+  const ws = {
+    workspaceId,
+    name: String(name || `${doc.documentName} Review`).trim().slice(0, 120),
+    sessionId,
+    documentName: doc.documentName,
+    ownerId,
+    // Strictly cap workspace lifetime by underlying document expiresAt!
+    expiresAt: Math.min(doc.expiresAt, Date.now() + 24 * 60 * 60 * 1000),
+    createdAt: new Date().toISOString(),
+    members: [{ userId: ownerId, email: ownerEmail || "", role: ROLES.OWNER, joinedAt: new Date().toISOString() }],
+    comments: [],
+    proposals: [],
+    activity: [],
+  };
+
+  recordActivity(ws, { actorId: ownerId, action: "WORKSPACE_CREATED", documentSessionId: sessionId });
+  workspaces.set(workspaceId, ws);
+  return ws;
+}
+
+export function listUserWorkspaces(userId) {
+  pruneExpiredWorkspaces();
+  const out = [];
+  for (const ws of workspaces.values()) {
+    const role = getMemberRole(ws, userId);
+    if (!role) continue;
+    out.push({
+      workspaceId: ws.workspaceId,
+      name: ws.name,
+      sessionId: ws.sessionId,
+      documentName: ws.documentName,
+      myRole: role,
+      memberCount: ws.members.length,
+      commentCount: ws.comments.length,
+      proposalCount: ws.proposals.length,
+      expiresAt: new Date(ws.expiresAt).toISOString(),
+    });
+  }
+  return out;
+}
+
+export function getWorkspaceDetail(workspaceId, userId) {
+  const { ws, role } = assertAuthorized(workspaceId, userId, "READ");
+  const doc = documentSessionService.getSession(ws.sessionId);
+  return {
+    workspace: {
+      ...ws,
+      expiresAt: new Date(ws.expiresAt).toISOString(),
+      myRole: role,
+      credentialsNotice: "LEGAL_REVIEWER is an application workspace role only and does not verify professional bar credentials.",
+    },
+    clauses: (doc?.clauses || []).map((c) => ({
+      clauseId: c.clauseId || c.id,
+      title: c.title,
+      risk: c.riskLevel || c.risk || "LOW",
+      excerpt: (c.clauseText || c.text || "").slice(0, 260),
+    })),
+  };
+}
+
+export function createInvitation({ workspaceId, ownerId, recipientEmail, role = ROLES.VIEWER }) {
+  const { ws } = assertAuthorized(workspaceId, ownerId, "INVITE");
+  if (!recipientEmail || typeof recipientEmail !== "string" || !recipientEmail.includes("@")) {
+    throw Object.assign(new Error("A valid recipientEmail is required."), { statusCode: 400 });
+  }
+  const safeRole = [ROLES.LEGAL_REVIEWER, ROLES.COLLABORATOR, ROLES.VIEWER].includes(role) ? role : ROLES.VIEWER;
+  const token = crypto.randomBytes(24).toString("hex");
+  const expiresAt = Math.min(ws.expiresAt, Date.now() + INVITE_TTL_MS);
+
+  const inv = {
+    token,
+    workspaceId,
+    recipientEmail: recipientEmail.trim().toLowerCase(),
+    role: safeRole,
+    used: false,
+    expiresAt,
+    createdAt: new Date().toISOString(),
+  };
+  invitations.set(token, inv);
+  recordActivity(ws, { actorId: ownerId, action: `INVITE_CREATED:${safeRole}`, documentSessionId: ws.sessionId });
+
+  return { token, workspaceId, recipientEmail: inv.recipientEmail, role: safeRole, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export function acceptInvitation({ token, userId, userEmail }) {
+  pruneExpiredWorkspaces();
+  const inv = invitations.get(token);
+  if (!inv || inv.used || Date.now() >= inv.expiresAt) {
+    throw Object.assign(new Error("Invitation token is invalid, expired, or already used."), { statusCode: 403 });
+  }
+  if (!userEmail || userEmail.trim().toLowerCase() !== inv.recipientEmail) {
+    throw Object.assign(new Error("Forbidden: This invitation is bound to a different recipient account."), { statusCode: 403 });
+  }
+
+  const ws = workspaces.get(inv.workspaceId);
+  if (!ws) throw Object.assign(new Error("Review workspace no longer exists."), { statusCode: 404 });
+
+  inv.used = true;
+  if (!ws.members.some((m) => m.userId === userId)) {
+    ws.members.push({ userId, email: userEmail.trim().toLowerCase(), role: inv.role, joinedAt: new Date().toISOString() });
+  }
+  recordActivity(ws, { actorId: userId, action: `INVITE_ACCEPTED:${inv.role}`, documentSessionId: ws.sessionId });
+
+  return { workspaceId: ws.workspaceId, role: inv.role };
+}
+
+export function revokeMember({ workspaceId, ownerId, targetUserId }) {
+  const { ws } = assertAuthorized(workspaceId, ownerId, "REVOKE");
+  if (targetUserId === ws.ownerId) {
+    throw Object.assign(new Error("Cannot revoke the workspace owner."), { statusCode: 400 });
+  }
+  const before = ws.members.length;
+  ws.members = ws.members.filter((m) => m.userId !== targetUserId);
+  if (ws.members.length === before) {
+    throw Object.assign(new Error("Member not found in workspace."), { statusCode: 404 });
+  }
+  recordActivity(ws, { actorId: ownerId, action: "MEMBER_REVOKED", documentSessionId: ws.sessionId });
+  return { revokedUserId: targetUserId };
+}
+
+export function addClauseComment({ workspaceId, userId, clauseId, text }) {
+  const { ws } = assertAuthorized(workspaceId, userId, "COMMENT");
+  if (!clauseId || !text || !String(text).trim()) {
+    throw Object.assign(new Error("clauseId and comment text are required."), { statusCode: 400 });
+  }
+  const comment = {
+    id: `cmt_${nanoid(8)}`,
+    clauseId: String(clauseId),
+    authorId: userId,
+    text: String(text).trim().slice(0, 1200),
+    createdAt: new Date().toISOString(),
+  };
+  ws.comments.push(comment);
+  recordActivity(ws, { actorId: userId, action: "COMMENT_ADDED", documentSessionId: ws.sessionId });
+  return comment;
+}
+
+export function createAmendmentProposal({ workspaceId, userId, clauseId, proposedText, rationale = "" }) {
+  const { ws } = assertAuthorized(workspaceId, userId, "PROPOSE");
+  const doc = documentSessionService.getSession(ws.sessionId);
+  const clause = (doc?.clauses || []).find((c) => (c.clauseId || c.id) === clauseId);
+  if (!clause) throw Object.assign(new Error(`Clause "${clauseId}" not found in workspace document.`), { statusCode: 404 });
+
+  const proposal = {
+    id: `prop_${nanoid(8)}`,
+    clauseId,
+    authorId: userId,
+    originalText: clause.clauseText || clause.text || "",
+    proposedText: String(proposedText || "").trim().slice(0, 4000),
+    rationale: String(rationale || "").trim().slice(0, 800),
+    state: "SUBMITTED",
+    evidenceStatus: "HYPOTHETICAL_DRAFT",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  ws.proposals.push(proposal);
+  recordActivity(ws, { actorId: userId, action: "PROPOSAL_CREATED", documentSessionId: ws.sessionId, prevState: "DRAFT", nextState: "SUBMITTED" });
+  return proposal;
+}
+
+export function transitionProposal({ workspaceId, userId, proposalId, nextState }) {
+  const isApproval = nextState === "ACCEPTED_FOR_DRAFT" || nextState === "REJECTED";
+  const perm = isApproval ? "APPROVE" : nextState === "WITHDRAWN" ? "PROPOSE" : "REVIEW";
+  const { ws } = assertAuthorized(workspaceId, userId, perm);
+
+  const proposal = ws.proposals.find((p) => p.id === proposalId);
+  if (!proposal) throw Object.assign(new Error("Proposal not found."), { statusCode: 404 });
+
+  const allowed = ALLOWED_TRANSITIONS[proposal.state] || [];
+  if (!allowed.includes(nextState)) {
+    throw Object.assign(
+      new Error(`Invalid transition from "${proposal.state}" to "${nextState}".`),
+      { statusCode: 409 }
+    );
+  }
+
+  const prevState = proposal.state;
+  proposal.state = nextState;
+  proposal.updatedAt = new Date().toISOString();
+  recordActivity(ws, { actorId: userId, action: "PROPOSAL_TRANSITION", documentSessionId: ws.sessionId, prevState, nextState });
+  return proposal;
+}
+
+export function buildReviewReport(workspaceId, userId) {
+  const { ws } = assertAuthorized(workspaceId, userId, "EXPORT");
+  return {
+    version: "1.0",
+    generatedAt: new Date().toISOString(),
+    workspaceId: ws.workspaceId,
+    name: ws.name,
+    documentName: ws.documentName,
+    hypothetical: true,
+    summary: {
+      memberCount: ws.members.length,
+      commentCount: ws.comments.length,
+      proposalCount: ws.proposals.length,
+      acceptedForDraft: ws.proposals.filter((p) => p.state === "ACCEPTED_FOR_DRAFT").length,
+      unresolvedProposals: ws.proposals.filter((p) => ["SUBMITTED", "UNDER_REVIEW", "CHANGES_REQUESTED"].includes(p.state)).length,
+    },
+    proposals: ws.proposals.map((p) => ({
+      id: p.id,
+      clauseId: p.clauseId,
+      state: p.state,
+      evidenceStatus: "HYPOTHETICAL_DRAFT",
+      proposedText: p.proposedText,
+    })),
+    commentsCountByClause: ws.comments.reduce((acc, c) => {
+      acc[c.clauseId] = (acc[c.clauseId] || 0) + 1;
+      return acc;
+    }, {}),
+    disclaimer: "Review report records collaborative draft decisions only. It does NOT represent an executed legal agreement.",
+  };
+}
+
+export function _resetReviewWorkspaces() {
+  workspaces.clear();
+  invitations.clear();
+}
+
+export default {
+  ROLES,
+  PROPOSAL_STATES,
+  hasPermission,
+  createWorkspace,
+  listUserWorkspaces,
+  getWorkspaceDetail,
+  createInvitation,
+  acceptInvitation,
+  revokeMember,
+  addClauseComment,
+  createAmendmentProposal,
+  transitionProposal,
+  buildReviewReport,
+  _resetReviewWorkspaces,
+};

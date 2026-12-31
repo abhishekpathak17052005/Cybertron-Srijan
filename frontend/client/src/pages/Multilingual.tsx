@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, Languages, Loader2, Volume2, VolumeX } from "lucide-react";
 import { useDocument } from "../contexts/DocumentContext";
 import { translateDocumentClause } from "../services/api";
@@ -22,15 +22,26 @@ export default function Multilingual({ onUpload }: { onUpload: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [result, setResult] = useState<any | null>(null);
+  const translateReqIdRef = useRef(0);
 
   useEffect(() => {
     saveLanguage(lang);
   }, [lang]);
 
+  // LL-041: Clear stale translation output & invalidate in-flight requests on document/clause/lang change
   useEffect(() => {
+    translateReqIdRef.current += 1;
     setResult(null);
+    setLoading(false);
+    setError(null);
     setSelectedClauseId(documentData.clauses?.[0]?.clauseId || documentData.clauses?.[0]?.id || "");
   }, [documentData.sessionId]);
+
+  useEffect(() => {
+    translateReqIdRef.current += 1;
+    setResult(null);
+    setLoading(false);
+  }, [selectedClauseId, lang, mode]);
 
   const strings = UI_STRINGS[lang];
 
@@ -52,6 +63,7 @@ export default function Multilingual({ onUpload }: { onUpload: () => void }) {
   const runTranslate = async () => {
     const cid = selectedClauseId || clauses[0]?.clauseId || clauses[0]?.id;
     if (!cid) return;
+    const reqId = ++translateReqIdRef.current;
     setLoading(true);
     setError(null);
     setVoiceNote(null);
@@ -61,11 +73,13 @@ export default function Multilingual({ onUpload }: { onUpload: () => void }) {
         targetLang: lang,
         mode,
       });
+      if (reqId !== translateReqIdRef.current) return;
       if (res?.success) setResult(res.translation);
     } catch (err: any) {
+      if (reqId !== translateReqIdRef.current) return;
       setError(err?.response?.data?.error || "Unable to translate clause.");
     } finally {
-      setLoading(false);
+      if (reqId === translateReqIdRef.current) setLoading(false);
     }
   };
 

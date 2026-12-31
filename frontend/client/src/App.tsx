@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   UploadCloud,
+  Users,
 } from "lucide-react";
 import AIAnalyzer from "./pages/AIAnalyzer";
 import Auth from "./pages/Auth";
@@ -35,6 +36,7 @@ import Landing from "./pages/Landing";
 import Multilingual from "./pages/Multilingual";
 import Negotiation from "./pages/Negotiation";
 import Reminders from "./pages/Reminders";
+import ReviewWorkspace from "./pages/ReviewWorkspace";
 import Settings from "./pages/Settings";
 import ErrorBoundary from "./components/ErrorBoundary";
 import IngestionWorkflowAnimation from "./components/IngestionWorkflowAnimation";
@@ -52,6 +54,7 @@ const navItems = [
   { label: "Forensics", icon: Fingerprint },
   { label: "Negotiation", icon: PenLine },
   { label: "Multilingual", icon: Languages },
+  { label: "Review workspace", icon: Users },
 ];
 
 // Strictly restricted to dev server only — impossible to bypass auth in production builds
@@ -90,6 +93,7 @@ function AppContent() {
     if (path === "/forensics") return "Forensics";
     if (path === "/negotiation") return "Negotiation";
     if (path === "/multilingual") return "Multilingual";
+    if (path === "/review-workspace") return "Review workspace";
     if (path === "/reminders") return "Reminders";
     if (path === "/settings") return "Settings";
     if (path === "/ai-analyzer") return "AI Analyzer";
@@ -146,6 +150,7 @@ function AppContent() {
       else if (path === "/forensics") setActiveNav("Forensics");
       else if (path === "/negotiation") setActiveNav("Negotiation");
       else if (path === "/multilingual") setActiveNav("Multilingual");
+      else if (path === "/review-workspace") setActiveNav("Review workspace");
       else if (path === "/reminders") setActiveNav("Reminders");
       else if (path === "/settings") setActiveNav("Settings");
       else if (path === "/ai-analyzer") setActiveNav("AI Analyzer");
@@ -263,7 +268,9 @@ function AppContent() {
                 ? <Negotiation onUpload={() => setShowUpload(true)} />
                 : activeNav === "Multilingual"
                   ? <Multilingual onUpload={() => setShowUpload(true)} />
-                  : activeNav === "Clause intelligence"
+                  : activeNav === "Review workspace"
+                    ? <ReviewWorkspace />
+                    : activeNav === "Clause intelligence"
                   ? <ClauseIntelligence />
                   : activeNav === "Clause graph"
                     ? <ClauseGraph />

@@ -267,6 +267,59 @@ export async function translateDocumentClause(
   return response.data;
 }
 
+export async function listReviewWorkspaces() {
+  const response = await apiClient.get("/api/reviews");
+  return response.data;
+}
+
+export async function createReviewWorkspace(payload: { name: string; sessionId: string }) {
+  const response = await apiClient.post("/api/reviews", payload);
+  return response.data;
+}
+
+export async function fetchReviewWorkspace(workspaceId: string) {
+  const response = await apiClient.get(`/api/reviews/${encodeURIComponent(workspaceId)}`);
+  return response.data;
+}
+
+export async function inviteToWorkspace(workspaceId: string, payload: { recipientEmail: string; role: string }) {
+  const response = await apiClient.post(`/api/reviews/${encodeURIComponent(workspaceId)}/invite`, payload);
+  return response.data;
+}
+
+export async function acceptWorkspaceInvitation(token: string) {
+  const response = await apiClient.post("/api/reviews/invitations/accept", { token });
+  return response.data;
+}
+
+export async function revokeWorkspaceMember(workspaceId: string, userId: string) {
+  const response = await apiClient.delete(`/api/reviews/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`);
+  return response.data;
+}
+
+export async function postWorkspaceComment(workspaceId: string, payload: { clauseId: string; text: string }) {
+  const response = await apiClient.post(`/api/reviews/${encodeURIComponent(workspaceId)}/comments`, payload);
+  return response.data;
+}
+
+export async function postWorkspaceProposal(workspaceId: string, payload: { clauseId: string; proposedText: string; rationale?: string }) {
+  const response = await apiClient.post(`/api/reviews/${encodeURIComponent(workspaceId)}/proposals`, payload);
+  return response.data;
+}
+
+export async function transitionWorkspaceProposal(workspaceId: string, proposalId: string, nextState: string) {
+  const response = await apiClient.patch(
+    `/api/reviews/${encodeURIComponent(workspaceId)}/proposals/${encodeURIComponent(proposalId)}/transition`,
+    { nextState }
+  );
+  return response.data;
+}
+
+export async function fetchReviewReport(workspaceId: string) {
+  const response = await apiClient.get(`/api/reviews/${encodeURIComponent(workspaceId)}/report`);
+  return response.data;
+}
+
 export async function checkHealth() {
   const response = await apiClient.get("/api/health");
   return response.data;
@@ -299,5 +352,15 @@ export default {
   queryCollection,
   deleteCollectionApi,
   translateDocumentClause,
+  listReviewWorkspaces,
+  createReviewWorkspace,
+  fetchReviewWorkspace,
+  inviteToWorkspace,
+  acceptWorkspaceInvitation,
+  revokeWorkspaceMember,
+  postWorkspaceComment,
+  postWorkspaceProposal,
+  transitionWorkspaceProposal,
+  fetchReviewReport,
   checkHealth,
 };
