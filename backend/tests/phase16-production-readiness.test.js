@@ -408,3 +408,25 @@ test("Phase 16.1: rejects duplicate active workspace invitations (409)", () => {
     (err) => err.statusCode === 409 && /active invitation already exists/i.test(err.message)
   );
 });
+
+test("LL-060: concurrent email verification token replay allows exactly one success", async () => {
+  authService._resetAuthMemoryStores();
+  const user = await authService.registerUser({
+    name: "Race Test User",
+    email: "race.user@example.com",
+    password: "StrongPassword!123",
+  });
+  const issued = await authService.issueEmailVerificationToken(user.id, 60_000);
+
+  const outcomes = await Promise.allSettled([
+    authService.verifyEmailToken(issued.token),
+    authService.verifyEmailToken(issued.token),
+    authService.verifyEmailToken(issued.token),
+  ]);
+  const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
+  const rejected = outcomes.filter((o) => o.status === "rejected");
+
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 2);
+  assert.equal(fulfilled[0].value.emailVerified, true);
+});

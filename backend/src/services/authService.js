@@ -293,7 +293,9 @@ export async function issueEmailVerificationToken(userId, ttlMs = EMAIL_VERIFY_T
 }
 
 /**
- * Verify and consume a hashed one-time email verification token, marking the trusted account verified.
+ * Verify and consume a hashed one-time email verification token atomically (LL-060).
+ * Deletes the token synchronously BEFORE any async DB lookup so concurrent requests
+ * cannot both pass the initial check.
  */
 export async function verifyEmailToken(token) {
   if (typeof token !== "string" || token.length < 16) {
@@ -317,37 +319,30 @@ export async function verifyEmailToken(token) {
     throw err;
   }
 
-  // LL-059: Ensure token is bound to the account's current email address.
-  const currentAccount = await getUserById(rec.userId);
-  if (!currentAccount || currentAccount.email !== rec.email) {
-    emailVerificationTokens.delete(matchedHash);
-    const err = new Error("Verification token no longer matches this account's email address.");
-    err.statusCode = 400;
-    throw err;
-  }
-
+  // LL-060: Consume synchronously BEFORE any await to prevent concurrent replay races.
   rec.used = true;
   emailVerificationTokens.delete(matchedHash);
   const now = new Date();
 
   if (isConnected()) {
-    const updated = await User.findByIdAndUpdate(
-      rec.userId,
+    // Atomic conditional update bound to the account's current email address.
+    const updated = await User.findOneAndUpdate(
+      { _id: rec.userId, email: rec.email },
       { $set: { emailVerified: true, emailVerifiedAt: now } },
       { new: true }
     ).lean();
     if (!updated) {
-      const err = new Error("Account not found.");
-      err.statusCode = 404;
+      const err = new Error("Verification token no longer matches an active account email.");
+      err.statusCode = 400;
       throw err;
     }
     return toPublicUser(updated);
   }
 
   const memUser = memoryUsersById.get(rec.userId);
-  if (!memUser) {
-    const err = new Error("Account not found.");
-    err.statusCode = 404;
+  if (!memUser || memUser.email !== rec.email) {
+    const err = new Error("Verification token no longer matches an active account email.");
+    err.statusCode = 400;
     throw err;
   }
   memUser.emailVerified = true;

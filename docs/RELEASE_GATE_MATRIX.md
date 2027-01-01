@@ -7,7 +7,7 @@
 | Frontend unit tests (`Vitest`) | **PASS** | `3 / 3` passed |
 | Frontend production build | **PASS** | `vite build` + `esbuild` |
 | Deterministic benchmark (`25` + `20` adversarial) | **PASS** | `100.0%` exact/conflict/PII/injection |
-| Production email verification (`LL-050`, `LL-056`, `LL-059`) | **PASS (local/CI)** | Real SMTP dispatch, `503` when unconfigured, SHA-256 hashed tokens, bounded/pruned cooldown map, `/verify-email` route strips token from URL |
+| Production email verification (`LL-050`, `LL-056`, `LL-059`, `LL-060`–`LL-062`) | **PASS (local/CI)** | Atomic consumption (concurrent replay tested), SMTP dispatch, `503` when unconfigured, `/verify-email` URL stripping, no cross-account profile overwrite, real Settings status badge |
 | Mandatory invite verification (`LL-051`) | **PASS** | Zero `recipientUserId` bypass; deleted accounts rejected (`401`) |
 | Playwright E2E (`LL-052`, `LL-053`) | **FIXED (pending CI re-run)** | Fixed `legallens_token` key mismatch, verifies `/verify-email` URL stripping, verifies 7 authenticated routes are not showing login |
 | Real HTTP loopback load test (`LL-057`) | **PASS (script hardened)** | Strict HTTP `401` assertion, `5` independent accounts, nonzero exit on any failure |

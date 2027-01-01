@@ -43,20 +43,24 @@ export default function VerifyEmail({ onNavigate, onUserUpdated }: VerifyEmailPr
       .then(async (res) => {
         if (res?.success && res.user) {
           setStatus("verified");
-          setMessage("Your email address has been verified.");
+          setMessage(`Email address ${res.user.email || ""} has been verified.`);
+          // LL-062: Never overwrite the active authenticated session profile with another account's verification response.
           if (localStorage.getItem(AUTH_TOKEN_KEY)) {
             try {
               const refreshed = await fetchCurrentUser();
               if (refreshed?.user) {
                 localStorage.setItem(AUTH_USER_KEY, JSON.stringify(refreshed.user));
                 onUserUpdated?.(refreshed.user);
-                return;
+                if (refreshed.user.email && res.user.email && refreshed.user.email !== res.user.email) {
+                  setMessage(
+                    `Email ${res.user.email} was verified. Your currently signed-in account remains ${refreshed.user.email}.`
+                  );
+                }
               }
             } catch {
-              // ignore profile refresh failure if not logged in
+              // Keep currently authenticated session untouched on refresh failure.
             }
           }
-          onUserUpdated?.(res.user);
         } else {
           setStatus("error");
           setMessage(res?.error || "Verification link is invalid or expired.");
