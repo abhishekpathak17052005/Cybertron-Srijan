@@ -248,11 +248,19 @@ export async function issueEmailVerificationToken(userId, ttlMs = EMAIL_VERIFY_T
   }
 
   const now = Date.now();
+  // LL-059: Prune expired entries & bound cooldown map size.
+  for (const [uid, ts] of emailVerifyLastSentByUser.entries()) {
+    if (now - ts >= EMAIL_VERIFY_COOLDOWN_MS) emailVerifyLastSentByUser.delete(uid);
+  }
   const lastSent = emailVerifyLastSentByUser.get(user.id) || 0;
   if (process.env.NODE_ENV !== "test" && now - lastSent < EMAIL_VERIFY_COOLDOWN_MS) {
     const err = new Error("Please wait 60 seconds before requesting another verification email.");
     err.statusCode = 429;
     throw err;
+  }
+  if (emailVerifyLastSentByUser.size >= MAX_VERIFY_TOKENS) {
+    const oldestUid = emailVerifyLastSentByUser.keys().next().value;
+    if (oldestUid) emailVerifyLastSentByUser.delete(oldestUid);
   }
 
   for (const [tokHash, rec] of emailVerificationTokens.entries()) {
@@ -305,6 +313,15 @@ export async function verifyEmailToken(token) {
   }
   if (!rec || rec.used || Date.now() >= rec.expiresAt) {
     const err = new Error("Invalid, expired, or already used verification token.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // LL-059: Ensure token is bound to the account's current email address.
+  const currentAccount = await getUserById(rec.userId);
+  if (!currentAccount || currentAccount.email !== rec.email) {
+    emailVerificationTokens.delete(matchedHash);
+    const err = new Error("Verification token no longer matches this account's email address.");
     err.statusCode = 400;
     throw err;
   }

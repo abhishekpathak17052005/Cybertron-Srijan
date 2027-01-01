@@ -38,6 +38,7 @@ import Negotiation from "./pages/Negotiation";
 import Reminders from "./pages/Reminders";
 import ReviewWorkspace from "./pages/ReviewWorkspace";
 import Settings from "./pages/Settings";
+import VerifyEmail from "./pages/VerifyEmail";
 import ErrorBoundary from "./components/ErrorBoundary";
 import IngestionWorkflowAnimation from "./components/IngestionWorkflowAnimation";
 import { DocumentProvider, useDocument } from "./contexts/DocumentContext";
@@ -228,6 +229,17 @@ function AppContent() {
   };
 
   if (currentPath === "/") return <Landing onNavigate={handleRouteNavigate} />;
+  if (currentPath === "/verify-email") {
+    return (
+      <VerifyEmail
+        onNavigate={handleRouteNavigate}
+        onUserUpdated={(updated) => {
+          setUserProfile(updated);
+          setRecipientEmail(updated.email || "");
+        }}
+      />
+    );
+  }
   if (AUTH_ENABLED) {
     if (currentPath === "/login") return <Auth mode="login" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;
     if (currentPath === "/register") return <Auth mode="register" onNavigate={handleRouteNavigate} onLogin={handleAuthLogin} />;

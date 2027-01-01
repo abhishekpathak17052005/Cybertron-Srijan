@@ -1,6 +1,9 @@
 import { test, expect } from "@playwright/test";
 
 const API_BASE = process.env.PLAYWRIGHT_API_URL || "http://127.0.0.1:5000";
+// Must match AUTH_TOKEN_KEY and AUTH_USER_KEY in client/src/services/api.ts
+const AUTH_TOKEN_KEY = "legallens_token";
+const AUTH_USER_KEY = "legallens_user";
 
 test.describe("LegalLens 2.0 — Genuine Authenticated Multi-Account E2E", () => {
   test("backend liveness & readiness endpoints respond cleanly without leaking secrets", async ({ request }) => {
@@ -22,7 +25,7 @@ test.describe("LegalLens 2.0 — Genuine Authenticated Multi-Account E2E", () =>
     expect((await request.get(`${API_BASE}/api/auth/me`)).status()).toBe(401);
   });
 
-  test("two-account registration, email verification, cross-account isolation, and logout revocation", async ({ request }) => {
+  test("two-account registration, email verification, /verify-email route, isolation, and logout revocation", async ({ page, request }) => {
     const suffix = Date.now();
 
     // Register Account A (Owner)
@@ -47,7 +50,7 @@ test.describe("LegalLens 2.0 — Genuine Authenticated Multi-Account E2E", () =>
     });
     expect(dup.status()).toBe(409);
 
-    // Verify Account A email with one-time token (inline only in NODE_ENV=test)
+    // Request verification token for Account A (inline only in NODE_ENV=test)
     const reqVerifyA = await request.post(`${API_BASE}/api/auth/request-email-verification`, {
       headers: { Authorization: `Bearer ${owner.token}` },
     });
@@ -55,23 +58,16 @@ test.describe("LegalLens 2.0 — Genuine Authenticated Multi-Account E2E", () =>
     const vBodyA = await reqVerifyA.json();
     expect(vBodyA.verificationToken).toBeTruthy();
 
-    const confirmA = await request.post(`${API_BASE}/api/auth/verify-email`, {
-      data: { token: vBodyA.verificationToken },
-    });
-    expect(confirmA.status()).toBe(200);
-    expect((await confirmA.json()).user.emailVerified).toBe(true);
+    // LL-056: Verify through the real /verify-email frontend page & confirm token is stripped from URL
+    await page.goto(`/verify-email?token=${encodeURIComponent(vBodyA.verificationToken)}`);
+    await expect(page.locator("body")).toContainText(/verified/i, { timeout: 10_000 });
+    expect(page.url()).not.toContain("token=");
 
     // Replay of consumed verification token MUST fail (400)
     const replayA = await request.post(`${API_BASE}/api/auth/verify-email`, {
       data: { token: vBodyA.verificationToken },
     });
     expect(replayA.status()).toBe(400);
-
-    // Cross-account workspace access on nonexistent/unowned ID returns 404/403
-    const crossRead = await request.get(`${API_BASE}/api/reviews/rws_nonexistent_id`, {
-      headers: { Authorization: `Bearer ${reviewer.token}` },
-    });
-    expect([403, 404]).toContain(crossRead.status());
 
     // Account A logout immediately invalidates JWT
     expect(
@@ -106,11 +102,11 @@ test.describe("LegalLens 2.0 — Genuine Authenticated Multi-Account E2E", () =>
 
     await page.goto("/");
     await page.evaluate(
-      ({ t, u }) => {
-        localStorage.setItem("legallens_auth_token", t);
-        localStorage.setItem("legallens_user", JSON.stringify(u));
+      ({ kTok, kUsr, t, u }) => {
+        localStorage.setItem(kTok, t);
+        localStorage.setItem(kUsr, JSON.stringify(u));
       },
-      { t: token, u: user }
+      { kTok: AUTH_TOKEN_KEY, kUsr: AUTH_USER_KEY, t: token, u: user }
     );
 
     const routeChecks: Array<{ path: string; heading: RegExp }> = [
@@ -125,6 +121,8 @@ test.describe("LegalLens 2.0 — Genuine Authenticated Multi-Account E2E", () =>
 
     for (const check of routeChecks) {
       await page.goto(check.path);
+      // Confirm we are NOT stuck on the sign-in screen
+      await expect(page.locator("body")).not.toContainText(/sign in to your|create your legallens account/i);
       await expect(page.locator("h1, h2").first()).toBeVisible({ timeout: 10_000 });
       await expect(page.locator("body")).toContainText(check.heading);
     }

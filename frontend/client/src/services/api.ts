@@ -58,6 +58,16 @@ export async function fetchCurrentUser() {
   return response.data;
 }
 
+export async function requestEmailVerificationApi() {
+  const response = await apiClient.post("/api/auth/request-email-verification");
+  return response.data;
+}
+
+export async function verifyEmailTokenApi(token: string) {
+  const response = await apiClient.post("/api/auth/verify-email", { token });
+  return response.data;
+}
+
 export async function logoutAccount() {
   try {
     await apiClient.post("/api/auth/logout");
@@ -334,6 +344,8 @@ export default {
   registerAccount,
   loginAccount,
   fetchCurrentUser,
+  requestEmailVerificationApi,
+  verifyEmailTokenApi,
   logoutAccount,
   clearClientSession,
   analyzeDocument,

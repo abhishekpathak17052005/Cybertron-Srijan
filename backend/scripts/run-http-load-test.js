@@ -1,20 +1,18 @@
 /**
- * LegalLens 2.0 — Phase 16.2 Real HTTP Load Test (LL-054)
+ * LegalLens 2.0 — Phase 16.3 Real HTTP Load & Security Benchmark (LL-057)
  *
- * Targets a real Express HTTP server over TCP loopback with authenticated accounts.
- * Measures concurrency 5, 10, 20, 50:
- * - Request throughput (req/s)
- * - p50, p95, p99 latency (ms)
- * - HTTP error & timeout rates
- * - Unauthorized 401 rejection
- * - Server RSS & heap memory delta (via /api/ready)
+ * Targets a real Express HTTP server over TCP loopback with independent authenticated accounts.
+ * Enforces strict assertions:
+ * - Unauthenticated protected requests MUST return EXACTLY HTTP 401 (200 fails the benchmark!)
+ * - Aborts with nonzero exit code if authentication setup fails.
+ * - Exits nonzero if ANY mandatory assertion or error-rate check fails.
  *
- * NOTE: Mocked/no-live-Gemini environment. Does NOT extrapolate public prod capacity.
  * Run: node backend/scripts/run-http-load-test.js
  */
 
 const BASE = process.env.LOAD_TEST_URL || "http://127.0.0.1:5000";
 const REQUEST_TIMEOUT_MS = 5000;
+const ACCOUNT_COUNT = 5;
 
 function percentile(sorted, p) {
   if (sorted.length === 0) return 0;
@@ -68,43 +66,52 @@ async function main() {
   const memBeforeRes = await fetch(`${BASE}/api/ready`);
   const memBefore = (await memBeforeRes.json())?.memoryMB || null;
 
-  // Register a real authenticated user for /api/auth/me and /api/reviews HTTP load tests
-  const email = `load_${Date.now()}@example.com`;
-  const regRes = await fetch(`${BASE}/api/auth/register`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: "HTTP Load User", email, password: "StrongPassword!123" }),
-  });
-  const regBody = await regRes.json();
-  const token = regBody?.token || null;
+  // Register independent test accounts; abort immediately if setup fails.
+  const tokens = [];
+  for (let i = 0; i < ACCOUNT_COUNT; i++) {
+    const email = `load_${Date.now()}_${i}@example.com`;
+    const regRes = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: `HTTP Load User ${i}`, email, password: "StrongPassword!123" }),
+    });
+    if (regRes.status !== 201) {
+      throw new Error(`Aborting benchmark: auth setup failed for account ${i} (HTTP ${regRes.status}).`);
+    }
+    const body = await regRes.json();
+    if (!body?.token) {
+      throw new Error(`Aborting benchmark: missing JWT token for account ${i}.`);
+    }
+    tokens.push(body.token);
+  }
 
   const results = [];
+  let totalFailures = 0;
+
   for (const concurrency of [5, 10, 20, 50]) {
-    results.push(
-      await runLevel("GET /api/health", concurrency, async () => {
-        const r = await timedFetch(`${BASE}/api/health`);
-        return { ...r, valid: r.ok && r.status === 200 };
-      })
-    );
+    const health = await runLevel("GET /api/health", concurrency, async () => {
+      const r = await timedFetch(`${BASE}/api/health`);
+      return { ...r, valid: r.ok && r.status === 200 };
+    });
+    results.push(health);
+    totalFailures += health.errors;
 
-    results.push(
-      await runLevel("GET /api/reviews (unauth 401)", concurrency, async () => {
-        const r = await timedFetch(`${BASE}/api/reviews`);
-        // In local dev AUTH_DISABLED mode this returns 200; in auth-enforced mode returns 401.
-        return { ...r, valid: r.ok && (r.status === 401 || r.status === 200) };
-      })
-    );
+    // LL-057: Unauthenticated protected request MUST return EXACTLY HTTP 401.
+    const unauth = await runLevel("GET /api/reviews (strict unauth 401)", concurrency, async () => {
+      const r = await timedFetch(`${BASE}/api/reviews`);
+      return { ...r, valid: r.ok && r.status === 401 };
+    });
+    results.push(unauth);
+    totalFailures += unauth.errors;
 
-    if (token) {
-      results.push(
-        await runLevel("GET /api/auth/me (authenticated)", concurrency, async () => {
-          const r = await timedFetch(`${BASE}/api/auth/me`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          return { ...r, valid: r.ok && r.status === 200 };
-        })
-      );
-    }
+    const authed = await runLevel("GET /api/auth/me (multi-account auth)", concurrency, async (i) => {
+      const r = await timedFetch(`${BASE}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${tokens[i % tokens.length]}` },
+      });
+      return { ...r, valid: r.ok && r.status === 200 };
+    });
+    results.push(authed);
+    totalFailures += authed.errors;
   }
 
   const memAfterRes = await fetch(`${BASE}/api/ready`);
@@ -113,9 +120,10 @@ async function main() {
   console.log(
     JSON.stringify(
       {
-        mode: "REAL_HTTP_LOOPBACK_LOAD_TEST (No live Gemini/Atlas calls)",
+        mode: "REAL_HTTP_LOOPBACK_LOAD_TEST (strict 401, multi-account, no live Gemini/Atlas)",
         target: BASE,
-        authTokenIssued: Boolean(token),
+        independentAccounts: tokens.length,
+        totalFailures,
         timestamp: new Date().toISOString(),
         memoryBeforeMB: memBefore,
         memoryAfterMB: memAfter,
@@ -125,9 +133,14 @@ async function main() {
       2
     )
   );
+
+  if (totalFailures > 0) {
+    console.error(`❌ [HTTP Load Test] Failed with ${totalFailures} assertion error(s).`);
+    process.exit(1);
+  }
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error(err.message || err);
   process.exit(1);
 });
