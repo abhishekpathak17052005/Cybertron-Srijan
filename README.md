@@ -1,344 +1,197 @@
-# LegalLens: Decision-Ready Document Intelligence Platform
+# LegalLens 2.0
 
-> Transform dense, complex legal contracts into an interactive, decision-ready intelligence workspace.
+[![LegalLens CI](https://github.com/abhishekpathak17052005/Cybertron-Srijan/actions/workflows/ci.yml/badge.svg?branch=fix/legallens-critical-remediation)](https://github.com/abhishekpathak17052005/Cybertron-Srijan/actions/workflows/ci.yml)
+![Automated Tests](https://img.shields.io/badge/Automated%20Tests-81%2F81%20Passed-brightgreen)
+![Backend](https://img.shields.io/badge/Node.js-20%2B-339933)
+![Frontend](https://img.shields.io/badge/React%20%2B%20TypeScript-Vite-61DAFB)
+![License](https://img.shields.io/badge/License-MIT-blue)
 
-LegalLens answers the critical questions traditional AI tools miss:
-1. *"What does this mean for me financially and operationally?"*
-2. *"What could happen under critical dispute, exit, or renewal scenarios?"*
-3. *"Which clauses conflict, override, or trigger penalties across the contract?"*
+**Evidence-grounded AI contract intelligence, deterministic simulation, cross-document reasoning, and collaborative legal review.**
 
----
-
-## 🌟 Key Architecture & Non-Functional Guarantees
-
-* **Zero Persistent File Storage:** Raw documents (`.pdf`, `.docx`, `.png`, `.jpg`) are processed strictly in an in-memory buffer (`multer.memoryStorage()`) and never written to disk or blob storage. Memory buffers are immediately wiped (`req.file.buffer = null`) post-embedding.
-* **Document Authenticity & Forensic Verification Pipeline:** Detects tampering, digital splices, and fraudulent dates across 3 progressive in-memory audit layers:
-  1. *Layer 1 (Computer Vision & ELA):* Sharp Error Level Analysis ($Q=95$), pixel-by-pixel delta matrix, and sliding window variance detection to spot Photoshop inserts and digit edits.
-  2. *Layer 2 (Statutory & QR Scanner):* `@zxing/library` optical QR and 2D barcode decoding validating official state registries (StockHolding, GRAS Mahakosh, Kaveri, SRO) with OCR fallback.
-  3. *Layer 3 (Semantic & Chronology Auditor):* Gemini legal reasoning enforcing the mandatory Indian Tenancy Chronology Rule ($\text{Stamp Purchase Date} \le \text{Execution Date} \le \text{Commencement Date}$), bilateral party reconciliation, and $\ge 2$ witness signatures.
-  4. *Composite Scorer:* Computes weighted score $(0.25 \times S_{\text{Forensic}} + 0.40 \times S_{\text{Statutory}} + 0.35 \times S_{\text{Semantic}})$ with safety overrides.
-* **Vector Persistence with Ephemeral TTL:** Structured clause extractions and 768-dimensional dense embeddings reside in **MongoDB Atlas Vector Search** with a 24-hour Time-to-Live (`TTL`) index for automatic expiration.
-* **Graph-Augmented RAG Copilot:** Questions are answered via hybrid retrieval: vector search + 1-hop adjacency traversal over `connectedClauses` metadata, grounded with strict citations (`[Cl. X (p. Y)]`).
-* **Client-Side Voice Player & Phonetic Sanitizer:** Converts answers to natural spoken audio via Web Speech Synthesis API, stripping Markdown syntax, formatting Rupee amounts into words (`₹20,000` $\rightarrow$ *"twenty thousand rupees"*), and converting citations into natural phrasing.
-* **Automated Multi-Stage Deadline Scheduler:** Milestone deadlines are extracted into ISO timestamps and scheduled via **Agenda.js** and **Nodemailer** for 3 automated dispatches ($T - 72\text{h}$, $T - 24\text{h}$, $T - 5\text{h}$) with one-click HMAC resolution URLs.
+> **Release Status:** **GO** for GitHub portfolio, national hackathon demonstrations (synthetic data), and controlled staging. **NO-GO** for real customer legal documents or public commercial deployment until remaining dependency and live-infrastructure release gates are closed (see [Known Limitations & Release Gates](#known-limitations--production-release-gates)).
 
 ---
 
-## 🏗️ System Architecture & Data Flow
+## Project Evolution: Srijan Hackathon → LegalLens 2.0
+
+- **Original Srijan Project (3rd Place):** A document analyzer that uploaded PDFs/DOCX/images in memory, extracted clauses with Gemini AI, ran basic RAG chat, and scheduled deadline reminders.
+- **LegalLens 2.0 (Phases 1–16.4):** Evolved into a multi-engine, security-hardened contract decision-support platform featuring a deterministic **Contract Digital Twin**, **Evidence Proof Engine 2.0**, **Cross-Document Legal Knowledge Graph**, **AI Negotiation Copilot**, **English/Hindi/Marathi Multilingual Intelligence**, **RBAC Collaborative Review Workspaces**, and **81 automated tests** passing in GitHub Actions CI.
+
+---
+
+## Problem Statement & Solution
+
+**The Problem:** Everyday citizens, freelancers, founders, and small teams sign complex agreements containing hidden penalties, conflicting notice periods, unilateral indemnities, and dense legalese. Standard LLM wrappers summarize text persuasively—but often hallucinate citations, miss numerical contradictions, silently overwrite redacted PII, or fabricate financial calculations.
+
+**The LegalLens 2.0 Solution:** Treat contracts as **verifiable, executable data** instead of opaque prose:
+1. **Zero-disk ephemeral ingestion** with strict magic-byte validation, PII redaction, and prompt-injection quarantine.
+2. **Claim-level evidence verification** that distinguishes `VERIFIED_EXACT` excerpts from `PARTIALLY_VERIFIED`, `INFERRED`, `CONTRADICTED`, and `INSUFFICIENT_EVIDENCE` conclusions.
+3. **Deterministic Digital Twin calculations** (never LLM guesswork) that refuse to output definitive penalties when governing clauses conflict or lack verification.
+4. **Cross-document knowledge graph** that tracks obligations, amendments, and scope/currency-safe conflicts across entire contract collections.
+5. **Accessible multilingual explanations** (`en` / `hi` / `mr`) with Devanagari digit and negation preservation checks.
+
+---
+
+## Key Differentiators & Innovations
+
+- **Contract Digital Twin & Exit Simulator:** Extracts parties, notice periods, deposits, and penalties into structured executable rules. The backend is the single source of truth; ambiguous or unverified rules return `calculable: false` with conflicting citations instead of fabricated numbers.
+- **Evidence Proof Engine 2.0:** Verifies individual claims against source passages—checking numbers, percentages, durations, currencies, and negations (`not`, `never`, `prohibited`, `नहीं`, `नाही`, `मना`). Never inherits `VERIFIED_EXACT` onto AI-generated translations or hypothetical amendments.
+- **Cross-Document Knowledge Graph (`/knowledge-graph`):** Interactive graph across master agreements, amendments, NDAs, and addenda with scope- and currency-aware conflict detection, unified obligation timelines, and hypothetical amendment propagation.
+- **AI Negotiation Copilot (`/negotiation`):** Generates role-aware redlines (conservative, balanced, favorable), inline diffs, dependency impact checks, and exportable playbooks—always labeled `HYPOTHETICAL_DRAFT`.
+- **Multilingual Legal Literacy (`/multilingual`):** Supports English, Hindi, and Marathi with automatic script detection (`30/30` synthetic fixtures), plain-language vs. professional modes, contextual legal glossary, and explicit `TRANSLATION_UNAVAILABLE` fallback labeling.
+- **Collaborative Legal Review Workspace (`/review-workspace`):** Four RBAC roles (`OWNER`, `LEGAL_REVIEWER`, `COLLABORATOR`, `VIEWER`), one-time SHA-256-hashed email verification, email-bound invitations with replay/revocation protection, proposal state machine, and minimized activity trail.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    subgraph Client ["Client Workspace (React 19 + Vite 7 + Tailwind)"]
-        UI[Tri-Pane Desktop Workspace]
-        Voice[Web Speech Voice Synthesizer]
-        DAG_UI[Clause Relationship DAG]
-    end
+    U[User / Reviewer Browser] --> FE["React + TypeScript + Vite Frontend"]
+    FE -->|HTTPS + Bearer JWT| API["Express Security Middleware<br/>CORS Allowlist · Headers · Rate Limits"]
 
-    subgraph API ["Backend API (Express / Node.js)"]
-        Parser[In-Memory RAM Chunker / Zero-Disk]
-        RAG[Graph RAG Pipeline]
-        Agenda[Agenda.js Job Scheduler]
-        HMAC[HMAC-SHA256 Action Handler]
-    end
+    API --> AUTH["Auth & Email Verification<br/>scrypt · HS256 JWT · Atomic SHA-256 Tokens"]
+    API --> ING["In-Memory Ingestion Pipeline<br/>Magic Bytes · PDF/DOCX/Image Parse"]
+    ING --> PRIV["Centralized AI Privacy Layer<br/>PII Redaction · Prompt-Injection Quarantine"]
 
-    subgraph External ["Data & AI Platforms"]
-        Gemini[Google Gemini 3.5/2.5 Flash]
-        Embeddings[text-embedding-004]
-        Atlas[(MongoDB Atlas + Vector Search)]
-        SMTP[SMTP Relay / Nodemailer]
-    end
+    PRIV --> GEM["Google Gemini AI<br/>(Optional / Graceful Fallback)"]
+    API --> EV["Evidence Proof Engine 2.0<br/>Claim & Numeric/Negation Verification"]
+    API --> DT["Contract Digital Twin<br/>Deterministic Scenario Simulator"]
+    API --> DIFF["Contract Version Diff Engine<br/>Renumber-Safe Comparison"]
+    API --> KG["Knowledge Graph Service<br/>Multi-Doc Obligations & Conflicts"]
+    API --> COMP["Compliance & Forensics Engines<br/>Honest Status Labels"]
+    API --> LANG["Multilingual Engine<br/>en / hi / mr + Devanagari Checks"]
+    API --> REV["Collaborative Review Service<br/>RBAC · Proposals · Purge Cascade"]
 
-    UI -->|multipart/form-data| Parser
-    Parser -->|Buffer| Gemini
-    Gemini -->|Structured Report| Parser
-    Parser -->|Batch Embeddings| Embeddings
-    Embeddings -->|768-dim Vectors| Atlas
-    Parser -->|Tasks| Agenda
+    API --> MEM["Ephemeral In-Memory Session Store<br/>24h TTL · Single-Instance"]
+    API --> DB["MongoDB Atlas<br/>Users & Metadata (when connected)"]
+    API --> AG["Agenda.js + Nodemailer<br/>Reminders & SMTP Verification"]
+```
 
-    UI -->|POST /api/chat/query| RAG
-    RAG -->|Vector Search + Graph Traversal| Atlas
-    RAG -->|Grounded Context| Gemini
-    Gemini -->|Citations + Reasoning| UI
-    UI -->|Sanitized Phonetics| Voice
+### Evidence-Grounded AI Processing Pipeline
 
-    Agenda -->|T-72h, T-24h, T-5h| SMTP
-    SMTP -->|Action Buttons| UserEmail[User Inbox]
-    UserEmail -->|GET /api/tasks/action?token=...| HMAC
-    HMAC -->|Cancel / Snooze| Agenda
+```mermaid
+flowchart LR
+    A["Raw Upload (RAM only)"] --> B["Magic-Byte & Size Check"]
+    B --> C["Text Extraction"]
+    C --> D["PII Redaction & Injection Framing"]
+    D --> E["Gemini Structured Analysis"]
+    E --> F["Evidence Proof Engine 2.0"]
+    F --> G{"Source Corroborated?"}
+    G -->|Exact Match| H["VERIFIED_EXACT"]
+    G -->|Partial / Derived| I["PARTIAL / INFERRED"]
+    G -->|Conflict / Missing| J["CONTRADICTED / UNVERIFIED"]
 ```
 
 ---
 
-## 🛠️ Technology Stack
+## Technology Stack
 
-| Layer | Technology | Key Capabilities |
-| :--- | :--- | :--- |
-| **Frontend UI** | React 19, TypeScript, Vite 7 | Tri-Pane Workspace, Reactive Context, Radix UI, Lucide Icons |
-| **Forensic Vision** | Sharp (^0.35.4) | In-memory Error Level Analysis ($Q=95$), raw RGB delta matrices, splice detection |
-| **Barcode Scanner** | @zxing/library (^0.23.0) | Optical 2D QR / Data Matrix decoder with hybrid binarization for state e-Stamps |
-| **Styling** | Tailwind CSS 4, Custom Modern CSS | High-contrast dark theme, glassmorphism, responsive canvas |
-| **Voice / TTS** | Web Speech Synthesis API | Pre-TTS phonetic cleaner, sentence boundary sync (`onboundary`) |
-| **Backend** | Node.js 20+, Express 4 | In-memory Multer, REST endpoints, SSE streaming, HMAC signatures |
-| **AI Reasoning** | Google Gemini (3.5 / 2.5 Flash) | Structured JSON contract analysis, chronology validation, RAG copilot |
-| **Embeddings** | `text-embedding-004` | 768-dimensional dense vector embeddings |
-| **Database** | MongoDB Atlas | Ephemeral Vector Search (`$vectorSearch`), 24h TTL indexes |
-| **Task Queue** | Agenda.js | MongoDB-backed job scheduler, automated email dispatches |
-| **Email Relay** | Nodemailer | Responsive HTML email templates with one-click HMAC action URLs |
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 19, TypeScript 5.6, Vite 7, Tailwind CSS 4, Radix UI, Lucide Icons, Axios, Framer Motion |
+| **Backend** | Node.js 20+, Express 4 (ESM), Multer (memory storage), `pdf-parse`, `mammoth`, `sharp`, `@zxing/library` |
+| **AI & RAG** | Google Gemini (`@google/generative-ai`), in-memory vector similarity search, clause dependency graph |
+| **Persistence & Jobs** | MongoDB Atlas (Mongoose 8), Agenda.js 5, Nodemailer 6 (SMTP with local dev stream fallback) |
+| **Testing & CI** | Node built-in test runner (`node --test`), Vitest, Playwright (Chromium), GitHub Actions |
 
 ---
 
-## 📁 Repository Structure
+## Security & Privacy Architecture
 
-```text
-.
-├── backend/                       # Node.js / Express API (Render Target)
-│   ├── src/
-│   │   ├── config/
-│   │   │   ├── db.js              # MongoDB Atlas connection & 24h TTL index init
-│   │   │   ├── mailer.js          # Nodemailer SMTP transporter & preview logger
-│   │   │   └── agenda.js          # Agenda scheduler & reminder jobs
-│   │   ├── controllers/
-│   │   │   ├── analyzeController.js    # In-memory upload, concurrent Gemini analysis & authenticity audit
-│   │   │   ├── authenticityController.js # 3-layer authenticity verification orchestrator
-│   │   │   ├── chatController.js       # Vector search + Graph RAG pipeline
-│   │   │   └── taskController.js       # HMAC action validation & task state
-│   │   ├── middleware/
-│   │   │   ├── uploadMemory.js    # RAM-only Multer storage (25 MB max)
-│   │   │   └── errorHandler.js    # Global API error interception
-│   │   ├── models/
-│   │   │   ├── AuthenticityAudit.js # Mongoose schema for authenticity_audits (24h TTL)
-│   │   │   ├── VectorClause.js    # Mongoose schema for document_vectors (24h TTL)
-│   │   │   └── TaskReminder.js    # Mongoose schema for task_reminders
-│   │   ├── routes/
-│   │   │   ├── documentRoutes.js  # /api/documents/* (/analyze, /verify-authenticity)
-│   │   │   ├── chatRoutes.js      # /api/chat/*
-│   │   │   └── taskRoutes.js      # /api/tasks/*
-│   │   ├── services/
-│   │   │   ├── forensicService.js # In-memory Sharp ELA & block variance calculator
-│   │   │   ├── qrScannerService.js# ZXing optical QR & e-Stamp barcode extractor
-│   │   │   ├── statutoryService.js# Gemini chronology & party reconciliation auditor
-│   │   │   ├── geminiService.js   # Gemini 3.5/2.5 Flash & text-embedding-004 calls
-│   │   │   ├── vectorService.js   # Atlas $vectorSearch & cosine fallback
-│   │   │   ├── graphService.js    # 1-hop clause DAG adjacency traversal
-│   │   │   └── notificationService.js # Responsive HTML email templates
-│   │   └── utils/
-│   │       ├── authenticityScorer.js # Composite weighted scorer (0-100) & badge generator
-│   │       ├── ocrCleaner.js      # In-memory PDF (pdf-parse) & DOCX (mammoth) parser
-│   │       └── tokenGenerator.js  # Cryptographic HMAC-SHA256 action tokens
-│   ├── server.js                  # Express app initialization & port binding
-│   ├── test-authenticity.js       # 27-test automated authenticity suite (100% pass)
-│   ├── package.json
-│   ├── render.yaml                # Render deployment configuration
-│   └── .env.example
-│
-├── frontend/                      # React SPA (Vercel Target)
-│   ├── client/
-│   │   ├── src/
-│   │   │   ├── components/        # Radix UI primitives & modals
-│   │   │   ├── contexts/
-│   │   │   │   └── DocumentContext.tsx # Central contract intelligence state & upload
-│   │   │   ├── pages/
-│   │   │   │   ├── Home.tsx       # Contract pulse, risk scorecard, ledger & copilot
-│   │   │   │   ├── ClauseIntelligence.tsx # Search, risk filters & plain-read inspector
-│   │   │   │   ├── ClauseGraph.tsx # Interactive Clause Relationship DAG
-│   │   │   │   ├── Reminders.tsx  # Deadline radar, completion toggle & task modal
-│   │   │   │   └── Settings.tsx   # Workspace preferences & privacy promise
-│   │   │   ├── services/
-│   │   │   │   └── api.ts         # Axios API client configured for backend proxy
-│   │   │   ├── utils/
-│   │   │   │   └── speechSanitizer.ts # Pre-TTS phonetic currency & citation cleaner
-│   │   │   └── App.tsx            # App shell & interactive in-memory dropzone modal
-│   │   └── public/                # Static assets
-│   ├── vite.config.ts             # Vite configuration with /api backend proxy
-│   ├── package.json
-│   └── tsconfig.json
-│
-├── spec.md                        # Product & technical specifications
-├── design.md                      # System & UI design documentation
-├── test.md                        # Comprehensive automated & manual QA testing guide
-└── README.md
-```
+- **Zero-disk raw document handling:** Uploaded contracts are processed strictly in RAM buffers and never persisted to disk or blob storage. *(Note: JS buffer dereferencing is not claimed as cryptographic memory erasure.)*
+- **Session isolation & TTL:** Every document session, collection, and review workspace is owner-scoped and strictly capped at a 24-hour TTL. Purging a document removes derived sessions and associated workspaces immediately.
+- **Authentication & fail-closed secrets:** `scrypt` per-user salted password hashing, HS256 JWTs with `jti` revocation on logout, atomic one-time SHA-256 email verification tokens, and fail-closed production secret enforcement (`JWT_SECRET`, `ACTION_TOKEN_SECRET`, `RECEIPT_SIGNING_SECRET` ≥ 24 chars).
+- **Mandatory invitation verification:** Production review invitations require server-derived `emailVerified === true` with no `recipientUserId` bypass. Clients cannot weaken enforcement.
+- **Local dev bypass guard:** `AUTH_DISABLED` (backend) and `VITE_AUTH_DISABLED` (frontend) are strictly ignored in production builds and `NODE_ENV=production`.
+- **Untrusted document framing:** Uploaded text is treated strictly as untrusted data and screened by deterministic prompt-injection defenses before external AI calls.
 
 ---
 
-## 🚀 Getting Started Locally
+## Quick Start (Local Development)
 
 ### Prerequisites
-* **Node.js**: v20 or newer
-* **npm**: v10 or newer
-* **Google Gemini API Key**: from [Google AI Studio](https://aistudio.google.com/)
-* **MongoDB Atlas URI**: connection string with Vector Search support
+- Node.js `>= 20`
+- `pnpm` `10+`
+- Optional: MongoDB Atlas URI, Google Gemini API key, SMTP credentials
 
----
-
-### Step 1: Clone and Configure Backend
-
+### 1. Backend
 ```bash
 cd backend
-cp .env.example .env
-```
-
-Open `backend/.env` and provide your credentials:
-```env
-PORT=5000
-NODE_ENV=development
-BASE_URL=http://localhost:5000
-FRONTEND_URL=http://localhost:3000
-
-# MongoDB Atlas
-MONGODB_URI=mongodb+srv://<username>:<password>@cluster0.mongodb.net/?appName=Cluster0
-
-# Google Gemini API
-GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3.5-flash
-
-# SMTP Email Relay (Optional in dev: logs preview URLs to console)
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=notifications@legallens.ai
-SMTP_PASS=your_app_password
-
-# HMAC Security Token
-JWT_SECRET=legallens_super_secure_hmac_secret_key_minimum_64_characters_recommended
-```
-
-Install backend dependencies and start the development server:
-```bash
 npm install
-npm run dev
+cp .env.example .env   # Configure your own secrets; NEVER commit .env
+npm run dev            # http://localhost:5000 (health: /api/health, readiness: /api/ready)
 ```
 
-The backend starts on `http://localhost:5000`. Health check: `http://localhost:5000/api/health`.
-
----
-
-### Step 2: Configure and Start Frontend
-
-In a separate terminal:
+### 2. Frontend
 ```bash
 cd frontend
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev               # http://localhost:3000
 ```
 
-Open your browser at **[http://localhost:3000](http://localhost:3000)**. The Vite dev server automatically proxies all `/api/*` requests to port `5000`.
-
----
-
-## 🧪 Testing & Verification
-
-For detailed test steps and pass criteria, refer to [`test.md`](test.md).
-
-### 1-Command Automated Backend Test Suite
+### 3. Run Verification Suites
 ```bash
-cd backend
-npm test
+# Backend unit, integration & security tests (74 tests across 15 suites)
+cd backend && npm run test:all
+
+# Deterministic engine & adversarial prompt-injection benchmark
+cd backend && npm run benchmark
+
+# Frontend typecheck, unit tests & production build
+cd frontend && pnpm check && pnpm test && pnpm build
+
+# Playwright E2E (Chromium)
+cd frontend && pnpm exec playwright test
 ```
-Validates the health check, task retrieval, grounded RAG Copilot query, and cryptographic HMAC token verification.
-
-### In-Memory Upload & Ingestion Test
-```bash
-cd backend
-node test-analyze.js
-```
-Simulates uploading a rental contract, runs Gemini extraction, verifies 768-dim embeddings, and confirms zero-disk processing.
-
-### Frontend Typecheck & Production Build
-```bash
-cd frontend
-npm run check
-npm run build
-```
-Confirms 0 TypeScript errors and builds client assets into `dist/public`.
 
 ---
 
-## 📡 REST API Specifications
+## Verified Testing Results (Commit `bfcdf6e`)
 
-### 1. Document Ingestion & Analysis
-* **`POST /api/documents/analyze`**
-  * **Headers:** `multipart/form-data`
-  * **Payload:** `file` (Buffer, max 25MB), `recipientEmail` (string)
-  * **Response:** Returns contract intelligence report, DAG relationships, tasks, and parallel `authenticityAudit` metadata.
+| Suite | Result | Notes |
+|---|---|---|
+| **Backend (`node --test`)** | **74 / 74 passed** | 15 suites covering auth, isolation, evidence, Digital Twin, diff, compliance, forensics, negotiation, knowledge graph, multilingual, RBAC review, and atomic token concurrency (`LL-060`) |
+| **Frontend (`Vitest`)** | **3 / 3 passed** | Production reliability helpers |
+| **Playwright E2E (`Chromium`)** | **4 / 4 passed** | Health/readiness secret checks, strict `401` checks, two-account auth & `/verify-email` token stripping, and 7 authenticated workspace routes |
+| **Total Automated Tests** | **81 / 81 passed** | All 3 GitHub Actions CI jobs green |
+| **Deterministic Benchmark** | **PASS (exit 0)** | 25 synthetic contracts + 20 adversarial prompt-injection fixtures (`TP=10, FP=0, FN=0, TN=10`); `100.0%` exact/conflict/calculability/PII checks |
+| **Language Detection** | **30 / 30 passed** | English, Hindi, and Marathi fixtures |
 
-### 2. Document Authenticity & Forensic Verification
-* **`POST /api/documents/verify-authenticity`**
-  * **Headers:** `multipart/form-data`
-  * **Payload:** `file` (Buffer, max 25MB), `sessionId` (optional string)
-  * **Response:**
-    ```json
-    {
-      "success": true,
-      "sessionId": "sess_1788598373934_RisE-e9n",
-      "score": 88,
-      "verdict": "MODERATE_AUTHENTICITY_VERIFIED",
-      "sourceType": "COMPRESSED_SCAN_OR_MESSAGING_APP",
-      "badges": [
-        { "label": "e-Stamp QR Verified", "status": "PASS", "details": "StockHolding Corp Cert #IN-MH90283746192837" },
-        { "label": "Image Compression Integrity", "status": "PASS", "details": "Uniform ELA profile across clauses" },
-        { "label": "Chronological Sequence", "status": "PASS", "details": "Stamp (12/02/26) precedes Signing (15/02/26)" },
-        { "label": "Witness Verification", "status": "PASS", "details": "2 independent witnesses attested" }
-      ],
-      "auditReport": {
-        "forensics": { "elaPassed": true, "tamperAlert": false, "avgCompressionDelta": 4.12, "maxCompressionDiscrepancy": 9.8 },
-        "statutory": { "qrDetected": true, "registryDomain": "gras.mahakosh.gov.in", "certificateNumber": "IN-MH90283746192837", "stampAmountPaid": "₹500", "verified": true },
-        "semantics": { "chronologySound": true, "stampDate": "2026-02-12", "executionDate": "2026-02-15", "partiesMatched": true, "witnessesFound": 2 }
-      },
-      "discrepancies": [],
-      "flaggedIssues": ["EXIF metadata stripped (typical for WhatsApp/Telegram forwards)"]
-    }
-    ```
-
-### 2. Grounded Graph Copilot
-* **`POST /api/chat/query`**
-  * **Payload:** `{ "sessionId": "sess_...", "question": "Can deposit be withheld for repainting?" }`
-  * **Response:**
-    ```json
-    {
-      "success": true,
-      "answer": "Based on [CLAUSE 18 (Page 7)], deductions are strictly authorized for structural damages and unpaid dues beyond normal wear. Deducting for repainting is not authorized...",
-      "citations": [{ "clauseId": "CLAUSE_18", "page": 7, "snippet": "..." }],
-      "connectedClauses": ["CLAUSE_06", "CLAUSE_21"],
-      "graphPath": ["CLAUSE_18", "CLAUSE_21"]
-    }
-    ```
-
-### 3. Task Management & One-Click Actions
-* **`GET /api/tasks`**: Returns scheduled tasks for active session.
-* **`POST /api/tasks`**: Creates a manual milestone and schedules the 3-stage reminder sequence.
-* **`PATCH /api/tasks/:id/toggle`**: Toggles task status between `COMPLETED` and `PENDING`.
-* **`GET /api/tasks/action?taskId=...&action=done|snooze&token=...`**: Verifies HMAC signature, halts/reschedules Agenda jobs, and serves a styled confirmation page.
+> **Honesty Note:** Deterministic benchmarks measure rule/engine behavior only—they do **not** represent live Gemini accuracy on real-world legal contracts.
 
 ---
 
-## 🚢 Production Deployment
+## Known Limitations & Production Release Gates
 
-### Backend (Render)
-1. Link your repository in Render and choose **New Web Service**.
-2. Set **Root Directory** to `backend`.
-3. Build Command: `npm install`
-4. Start Command: `npm start`
-5. Configure Environment Variables matching `backend/.env.example`.
-
-### Frontend (Vercel)
-1. Import repository into Vercel and set **Root Directory** to `frontend`.
-2. Framework Preset: `Vite`.
-3. Add Environment Variable:
-   ```env
-   VITE_API_URL=https://your-backend-service.onrender.com
-   ```
-4. Deploy.
+| Gate | Status | Details |
+|---|---|---|
+| GitHub portfolio / National hackathon demo (synthetic data) | **GO** | Full CI green (`81/81`) |
+| Controlled synthetic-data staging | **GO** | Single-instance deployment |
+| Backend dependency advisories (`npm audit --omit=dev`) | **OPEN** | `7` remaining (`3 moderate, 1 high, 3 critical`) — breaking upgrades (`agenda@6`, `nodemailer@11`) pending live Atlas/SMTP regression tests |
+| Frontend dependency advisories (`pnpm audit --prod`) | **OPEN** | `88` advisories (`12 low, 53 moderate, 22 high, 1 critical`) |
+| Live MongoDB Atlas & Agenda persistence | **BLOCKED** | Requires isolated staging Atlas cluster |
+| Live SMTP verification email delivery | **BLOCKED** | Requires staging SMTP credentials |
+| Live Gemini quality evaluation | **BLOCKED** | Requires live API quota & human-labeled ground truth |
+| Horizontal multi-replica scaling | **NOT READY** | Ephemeral document sessions, collections & workspaces are stored in single-instance process memory |
 
 ---
 
-## 🔒 Privacy & Security Promise
+## Documentation & Demo Resources
 
-* **RAM-Only Processing:** Contract files exist only in memory buffers during the execution of `/api/documents/analyze`.
-* **Ephemeral Persistence:** Clause vectors and metadata expire automatically after 24 hours via MongoDB TTL indexes.
-* **Cryptographic Links:** Email reminder actions use HMAC-SHA256 signatures with timing-safe comparison to prevent unauthorized state modifications.
+- [5-Minute Judge Demo Script](docs/JUDGE_DEMO_SCRIPT.md)
+- [Feature & Innovation Matrix](docs/FEATURE_MATRIX.md)
+- [Synthetic Demo Contract Fixtures](docs/demo-fixtures/)
+- [Deployment & Operations Guide](docs/DEPLOYMENT_GUIDE.md)
+- [Release Gate Matrix](docs/RELEASE_GATE_MATRIX.md)
+- [Final Security Audit](docs/FINAL_SECURITY_AUDIT.md)
+- [HTTP Load Test Report](docs/HTTP_LOAD_TEST_REPORT.md)
+- [Phase 16.4 Report](docs/PHASE_16_4_REPORT.md)
 
 ---
 
-## 📄 License
+## Contributors & License
 
-This project is licensed under the MIT License.
+- **Abhishek Pathak** — Repository owner, architecture & LegalLens 2.0 engineering
+- **Om Kshirsagar** — Original backend contributor (Srijan Hackathon)
+- **License:** MIT
