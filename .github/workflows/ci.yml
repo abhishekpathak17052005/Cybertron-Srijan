@@ -20,7 +20,8 @@ jobs:
           cache: "npm"
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js tests/phase4-simulator.test.js tests/phase5-forensics.test.js tests/phase6-diff.test.js tests/phase7-compliance.test.js
+      - run: node --test tests/phase1-security.test.js tests/phase2-evidence.test.js tests/phase3-digital-twin.test.js tests/phase4-simulator.test.js tests/phase5-forensics.test.js tests/phase6-diff.test.js tests/phase7-compliance.test.js tests/phase9-remediation.test.js tests/phase9-1-remediation.test.js tests/phase10-integration.test.js tests/phase11-reliability.test.js tests/phase12-negotiation.test.js tests/phase13-knowledge-graph.test.js tests/phase14-multilingual.test.js tests/phase15-review-workspace.test.js tests/phase16-production-readiness.test.js
+      - run: node scripts/run-benchmark.js
 
   frontend-check-and-build:
     runs-on: ubuntu-latest
@@ -39,4 +40,35 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - run: pnpm test
       - run: pnpm build
+
+  playwright-e2e:
+    runs-on: ubuntu-latest
+    needs: [backend-security-tests, frontend-check-and-build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci
+        working-directory: backend
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: pnpm build
+        working-directory: frontend
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: frontend
+      - run: pnpm exec playwright test
+        working-directory: frontend
+        env:
+          CI: "true"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 7

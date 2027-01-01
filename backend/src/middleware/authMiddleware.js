@@ -15,6 +15,16 @@ export function extractBearerToken(req) {
  * Require a valid, non-expired, non-revoked JWT auth token.
  */
 export function requireAuth(req, res, next) {
+  // Never permit authentication bypass in production environments
+  if (process.env.NODE_ENV !== "production" && process.env.AUTH_DISABLED === "true") {
+    req.user = {
+      id: "local_guest",
+      name: "Local User",
+      email: "guest@legallens.local",
+    };
+    return next();
+  }
+
   const token = extractBearerToken(req);
   if (!token) {
     return res.status(401).json({

@@ -71,6 +71,8 @@ export function registerSession(sessionId, sessionData, { ttlMs = DEFAULT_TTL_MS
     clauses: sessionData.clauses || [],
     dag: sessionData.dag || { nodes: [], edges: [] },
     tasks: sessionData.tasks || [],
+    purgeIncomplete: Boolean(sessionData.purgeIncomplete),
+    pendingFailedStores: Array.isArray(sessionData.pendingFailedStores) ? sessionData.pendingFailedStores : [],
     createdAt: new Date(now).toISOString(),
     expiresAt: now + ttlMs,
   };
@@ -116,6 +118,10 @@ export function listUserSessions(ownerId) {
         documentType: record.documentType,
         createdAt: record.createdAt,
         expiresAt: new Date(record.expiresAt).toISOString(),
+        clauseCount: Array.isArray(record.clauses) ? record.clauses.length : 0,
+        conflictCount: Array.isArray(record.digitalTwin?.conflicts) ? record.digitalTwin.conflicts.length : 0,
+        purgeIncomplete: Boolean(record.purgeIncomplete),
+        pendingFailedStores: Array.isArray(record.pendingFailedStores) ? record.pendingFailedStores : [],
       });
     }
   }

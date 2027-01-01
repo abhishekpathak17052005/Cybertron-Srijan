@@ -32,7 +32,7 @@ describe("LegalLens 2.0 Phase 7 — Jurisdiction-Aware Compliance Knowledge Base
     assert.equal(report.category, "employment");
     assert.equal(report.summary.warnings, 1);
     const nc = report.checks.find((c) => c.id === "IN_EMP_NONCOMPETE");
-    assert.equal(nc.status, "WARN");
+    assert.equal(nc.status, "REVIEW_REQUIRED");
     assert.equal(nc.requiresLegalReview, true);
     assert.match(nc.source, /Sec\. 27/);
   });

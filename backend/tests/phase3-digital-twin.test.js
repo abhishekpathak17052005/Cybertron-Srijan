@@ -77,11 +77,13 @@ describe("LegalLens 2.0 Phase 3 — Contract Digital Twin & Conflict Detection E
         clauseId: "CLAUSE_12",
         title: "Termination Notice",
         clauseText: "Either party may terminate by giving 60 days written notice.",
+        evidence: { status: "VERIFIED_EXACT", verifiedPage: 1 },
       },
       {
         clauseId: "CLAUSE_21",
         title: "Early Exit Penalty",
         clauseText: "Early exit without required notice triggers a penalty of ₹20,000.",
+        evidence: { status: "VERIFIED_EXACT", verifiedPage: 1 },
       },
     ];
     const twin = buildContractDigitalTwin(leaseClauses);

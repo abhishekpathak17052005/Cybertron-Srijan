@@ -75,7 +75,7 @@ describe("LegalLens 2.0 Phase 6 — Contract Version Comparison (Diff Engine)", 
         (await fetch(`${base}/api/documents/compare`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionIdA: "sess_v1", sessionIdB: "sess_v2" }),
+          body: JSON.stringify({ sessionIdA: "sess_v1", sessionIdB: "sess_v2", userParty: "tenant" }),
         })).status,
         401
       );
@@ -85,7 +85,7 @@ describe("LegalLens 2.0 Phase 6 — Contract Version Comparison (Diff Engine)", 
         (await fetch(`${base}/api/documents/compare`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${authB.token}` },
-          body: JSON.stringify({ sessionIdA: "sess_v1", sessionIdB: "sess_v2" }),
+          body: JSON.stringify({ sessionIdA: "sess_v1", sessionIdB: "sess_v2", userParty: "tenant" }),
         })).status,
         403
       );
@@ -94,7 +94,7 @@ describe("LegalLens 2.0 Phase 6 — Contract Version Comparison (Diff Engine)", 
       const res = await fetch(`${base}/api/documents/compare`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${authA.token}` },
-        body: JSON.stringify({ sessionIdA: "sess_v1", sessionIdB: "sess_v2" }),
+        body: JSON.stringify({ sessionIdA: "sess_v1", sessionIdB: "sess_v2", userParty: "tenant" }),
       });
       assert.equal(res.status, 200);
       const { comparison } = await res.json();

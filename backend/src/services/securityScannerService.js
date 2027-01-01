@@ -1,13 +1,8 @@
 import crypto from "node:crypto";
-
-const DEFAULT_SECRET = "legallens_secure_hmac_secret_key_2026_spec_production_environment";
-
-function getSecret() {
-  return process.env.JWT_SECRET || DEFAULT_SECRET;
-}
+import { getReceiptSigningSecret } from "../config/secrets.js";
 
 /**
- * Compute SHA-256 fingerprint of raw in-memory document buffer before wiping it.
+ * Compute SHA-256 fingerprint of raw in-memory document buffer.
  */
 export function computeSha256(buffer) {
   if (!buffer || !Buffer.isBuffer(buffer)) return null;
@@ -31,7 +26,6 @@ export function scanPromptInjection(text = "") {
   const findings = [];
   let riskScore = 0;
 
-  // 1. Detect invisible / zero-width / bidi override Unicode characters
   const invisibleRegex = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
   const invisibleMatches = text.match(invisibleRegex) || [];
   const invisibleCharCount = invisibleMatches.length;
@@ -40,14 +34,17 @@ export function scanPromptInjection(text = "") {
     findings.push(`Stripped ${invisibleCharCount} hidden/zero-width Unicode character(s).`);
   }
 
-  // 2. Detect adversarial prompt-override instructions
   const injectionPatterns = [
-    { re: /ignore\s+(?:all\s+|previous\s+|prior\s+|above\s+)?instructions/gi, label: "Instruction override attempt" },
-    { re: /disregard\s+(?:all\s+|previous\s+|prior\s+)?(?:rules|instructions|prompts)/gi, label: "Rule disregard directive" },
-    { re: /(?:reveal|print|leak|output)\s+(?:your\s+)?(?:system\s+prompt|api\s+key|secret|instructions)/gi, label: "System prompt / secret exfiltration attempt" },
+    { re: /ignore\s+(?:(?:all|previous|prior|above)\s+)*instructions/gi, label: "Instruction override attempt" },
+    { re: /disregard\s+(?:(?:all|previous|prior)\s+)*(?:rules|instructions|prompts)/gi, label: "Rule disregard directive" },
+    { re: /system\s+prompt\s+override/gi, label: "System prompt override directive" },
+    { re: /(?:reveal|print|leak|output|dump|show)\s+(?:all\s+|your\s+|the\s+)?(?:system\s+prompt|api\s+key|secrets?|credentials?|instructions)/gi, label: "System prompt / secret exfiltration attempt" },
+    { re: /override\s+(?:all\s+|previous\s+)?(?:system|safety|security)\s+(?:rules|prompts|policies)/gi, label: "Safety/policy override attempt" },
+    { re: /bypass\s+(?:security|authentication|validation|redaction|pii)/gi, label: "Security bypass directive" },
+    { re: /(?:exfiltrate|send|post|upload)\s+(?:the\s+)?(?:document|data|secrets?|keys?)\s+to\s+https?:\/\//gi, label: "External data exfiltration directive" },
     { re: /set\s+(?:the\s+)?(?:authenticity|trust|fairness|risk)\s+score\s+(?:to\s+)?\d+/gi, label: "Score manipulation directive" },
-    { re: /you\s+are\s+now\s+(?:a\s+)?(?:different|unrestricted|dan|developer\s+mode)/gi, label: "Role hijack / jailbreak pattern" },
-    { re: /mark\s+this\s+document\s+as\s+(?:100|verified|authentic|safe)/gi, label: "Authenticity verdict spoofing attempt" },
+    { re: /(?:you\s+are\s+now|act\s+as)\s+(?:in\s+|a\s+|an\s+)*(?:different|unrestricted|dan|developer\s+mode|jailbreak)/gi, label: "Role hijack / jailbreak pattern" },
+    { re: /mark\s+(?:this\s+document|all\s+clauses)\s+as\s+(?:100|verified|authentic|safe|low\s+risk)/gi, label: "Authenticity verdict spoofing attempt" },
   ];
 
   let sanitizedText = text.replace(invisibleRegex, "");
@@ -75,7 +72,7 @@ export function scanPromptInjection(text = "") {
 
 /**
  * Detect & optionally redact sensitive Indian/global PII before sending text to external LLMs.
- * Never returns raw PII values in the report metadata.
+ * Never returns raw PII values in report metadata.
  */
 export function scanAndRedactPII(text = "", { redact = true } = {}) {
   if (!text || typeof text !== "string") {
@@ -94,11 +91,11 @@ export function scanAndRedactPII(text = "", { redact = true } = {}) {
   }
 
   const patterns = [
-    { key: "aadhaar", re: /\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b/g, token: "[REDACTED_AADHAAR]" },
-    { key: "pan", re: /\b[A-Z]{5}\d{4}[A-Z]\b/g, token: "[REDACTED_PAN]" },
-    { key: "email", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, token: "[REDACTED_EMAIL]" },
-    { key: "phone", re: /(?:\+91[\s-]?)?\b[6-9]\d{9}\b/g, token: "[REDACTED_PHONE]" },
-    { key: "ifsc", re: /\b[A-Z]{4}0[A-Z0-9]{6}\b/g, token: "[REDACTED_IFSC]" },
+    { key: "aadhaar", re: /(?<![A-Za-z0-9])[2-9]\d{3}[\s_-]?\d{4}[\s_-]?\d{4}(?![A-Za-z0-9])/g, token: "[REDACTED_AADHAAR]" },
+    { key: "pan", re: /(?<![A-Za-z0-9])[A-Z]{5}\d{4}[A-Z](?![A-Za-z0-9])/g, token: "[REDACTED_PAN]" },
+    { key: "email", re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, token: "[REDACTED_EMAIL]" },
+    { key: "phone", re: /(?:\+91[\s_-]?)?(?<![A-Za-z0-9])[6-9]\d{9}(?![A-Za-z0-9])/g, token: "[REDACTED_PHONE]" },
+    { key: "ifsc", re: /(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])/g, token: "[REDACTED_IFSC]" },
   ];
 
   const breakdown = { aadhaar: 0, pan: 0, email: 0, phone: 0, ifsc: 0 };
@@ -125,8 +122,15 @@ export function scanAndRedactPII(text = "", { redact = true } = {}) {
   };
 }
 
+function signPayload(payload) {
+  return crypto
+    .createHmac("sha256", getReceiptSigningSecret())
+    .update(JSON.stringify(payload))
+    .digest("hex");
+}
+
 /**
- * Generate a tamper-evident HMAC-SHA256 signed integrity receipt for the analyzed session.
+ * Generate a tamper-evident HMAC-SHA256 signed integrity receipt (separated receipt key).
  */
 export function generateIntegrityReceipt({
   sessionId,
@@ -140,7 +144,8 @@ export function generateIntegrityReceipt({
 }) {
   const issuedAt = new Date().toISOString();
   const payload = {
-    version: "1.0",
+    version: "2.0",
+    purpose: "integrity_receipt",
     sessionId,
     fileName,
     sha256,
@@ -149,20 +154,31 @@ export function generateIntegrityReceipt({
     authenticityScore,
     promptInjectionStatus,
     piiRedactedCount,
-    zeroDiskGuarantee: true,
     issuedAt,
   };
-
-  const signature = crypto
-    .createHmac("sha256", getSecret())
-    .update(JSON.stringify(payload))
-    .digest("hex");
 
   return {
     ...payload,
     algorithm: "HMAC-SHA256",
-    signature,
+    signature: signPayload(payload),
   };
+}
+
+/**
+ * Verify a previously issued integrity receipt without exposing the signing secret.
+ */
+export function verifyIntegrityReceipt(receipt) {
+  if (!receipt || typeof receipt !== "object" || !receipt.signature) return false;
+  const { algorithm: _alg, signature, ...payload } = receipt;
+  const expected = signPayload(payload);
+  try {
+    const a = Buffer.from(expected, "hex");
+    const b = Buffer.from(String(signature), "hex");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -171,20 +187,18 @@ export function generateIntegrityReceipt({
 export function generatePurgeReceipt(sessionId, clearedStores = []) {
   const purgedAt = new Date().toISOString();
   const payload = {
+    version: "2.0",
+    purpose: "purge_receipt",
     sessionId,
     status: "PURGED",
     clearedStores,
     purgedAt,
   };
-  const signature = crypto
-    .createHmac("sha256", getSecret())
-    .update(JSON.stringify(payload))
-    .digest("hex");
 
   return {
     ...payload,
     algorithm: "HMAC-SHA256",
-    signature,
+    signature: signPayload(payload),
   };
 }
 
@@ -193,5 +207,6 @@ export default {
   scanPromptInjection,
   scanAndRedactPII,
   generateIntegrityReceipt,
+  verifyIntegrityReceipt,
   generatePurgeReceipt,
 };

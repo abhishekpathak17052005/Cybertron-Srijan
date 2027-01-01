@@ -275,62 +275,209 @@ export function buildContractDigitalTwin(clauses = [], metadata = {}) {
 }
 
 /**
- * Deterministic Consequence Simulation strictly from Digital Twin rules.
- * Returns calculable: false when required contractual values are missing (no guessing).
+ * Deterministic Consequence Simulation strictly from Digital Twin rules (LL-004).
+ * - Never treats the first conflicting rule as governing when incompatible rules exist!
+ * - Returns calculable: false & ambiguous: true with conflicting clauses and alternatives.
+ * - Does not assume mutual agreement eliminates liability without an explicit waiver.
  */
-export function simulateExitScenario(digitalTwin, { noticeDaysProvided = 0, exitMode = "early" } = {}) {
+export function simulateExitScenario(
+  digitalTwin,
+  { noticeDaysProvided = 0, exitMode = "early", explicitWaiver = false, allowUnverified = false } = {}
+) {
+  const parsedDays = Number(noticeDaysProvided);
+  if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 365) {
+    return {
+      calculable: false,
+      ambiguous: false,
+      estimatedPenalty: null,
+      currency: "INR",
+      reason: "noticeDaysProvided must be a finite number between 0 and 365.",
+      sources: [],
+      hasConflicts: false,
+    };
+  }
+  if (!["early", "term", "mutual"].includes(exitMode)) {
+    return {
+      calculable: false,
+      ambiguous: false,
+      estimatedPenalty: null,
+      currency: "INR",
+      reason: "exitMode must be one of: early, term, mutual.",
+      sources: [],
+      hasConflicts: false,
+    };
+  }
+  const safeWaiver = explicitWaiver === true;
+
   const notices = digitalTwin?.parameters?.noticeWindows || [];
   const penalties = digitalTwin?.parameters?.penaltyAmounts || [];
+  const conflicts = digitalTwin?.conflicts || [];
+  const noticeConflicts = conflicts.filter((c) => c.type === "NOTICE_PERIOD_CONFLICT");
+  const penaltyConflicts = conflicts.filter((c) => c.type === "PENALTY_AMOUNT_CONFLICT");
 
   if (exitMode === "mutual") {
+    if (safeWaiver) {
+      return {
+        calculable: true,
+        ambiguous: false,
+        estimatedPenalty: 0,
+        currency: "INR",
+        requiredNoticeDays: notices[0]?.days ?? null,
+        shortfallDays: 0,
+        triggered: false,
+        formula: "explicit_mutual_waiver => ₹0",
+        basis: "Explicit written mutual waiver confirmed (hypothetical scenario assumption).",
+        sources: [],
+        hasConflicts: false,
+        hypotheticalAssumption: true,
+      };
+    }
+    return {
+      calculable: false,
+      ambiguous: true,
+      estimatedPenalty: null,
+      currency: "INR",
+      requiredNoticeDays: notices[0]?.days ?? null,
+      shortfallDays: null,
+      reason: "Mutual agreement alone does not automatically eliminate liabilities. Confirm an explicit written waiver of penalties and notice.",
+      sources: [...notices, ...penalties].map((p) => ({ clauseId: p.clauseId, page: p.page ?? null })),
+      hasConflicts: noticeConflicts.length > 0 || penaltyConflicts.length > 0,
+      requiredInformation: ["Written waiver confirming penalty release and settlement terms"],
+    };
+  }
+
+  if (exitMode === "term") {
     return {
       calculable: true,
+      ambiguous: noticeConflicts.length > 0,
       estimatedPenalty: 0,
+      currency: "INR",
       requiredNoticeDays: notices[0]?.days ?? null,
+      noticeDaysProvided: parsedDays,
       shortfallDays: 0,
-      basis: "Mutual written waiver eliminates unilateral early-exit penalty.",
-      sources: [],
-      hasConflicts: (digitalTwin?.conflicts?.length || 0) > 0,
+      triggered: false,
+      formula: "normal_expiry => ₹0 early-exit penalty (deposit settlement subject to inspection)",
+      basis: "Assumes contract ends at natural expiration with no early-exit breach. Verify renewal/holdover clauses.",
+      sources: notices.map((n) => ({ clauseId: n.clauseId, page: n.page ?? null, rule: `${n.days}-day notice` })),
+      hasConflicts: noticeConflicts.length > 0,
+      hypotheticalAssumption: true,
+    };
+  }
+
+  // If incompatible rules exist without explicit precedence, refuse to emit a single definitive outcome!
+  if (noticeConflicts.length > 0 || penaltyConflicts.length > 0) {
+    const distinctNotices = [...new Map(notices.map((n) => [n.days, n])).values()];
+    const distinctPenalties = [...new Map(penalties.map((p) => [p.value, p])).values()];
+    const alternatives = [];
+    for (const n of distinctNotices) {
+      for (const p of distinctPenalties) {
+        const shortfall = Math.max(0, n.days - parsedDays);
+        alternatives.push({
+          label: `If ${n.clauseId} (${n.days}d) and ${p.clauseId} (${p.raw}) govern`,
+          estimatedPenalty: shortfall > 0 ? p.value : 0,
+          currency: p.currency || "INR",
+          shortfallDays: shortfall,
+          formula:
+            shortfall > 0
+              ? `(${parsedDays}d < ${n.days}d) => ${p.raw}`
+              : `(${parsedDays}d >= ${n.days}d) => ₹0`,
+          sources: [n.clauseId, p.clauseId],
+        });
+      }
+    }
+
+    return {
+      calculable: false,
+      ambiguous: true,
+      estimatedPenalty: null,
+      currency: "INR",
+      requiredNoticeDays: null,
+      shortfallDays: null,
+      reason: "Conflicting notice-period or penalty rules detected without explicit precedence. Cannot produce a single definitive financial outcome.",
+      conflicts: [...noticeConflicts, ...penaltyConflicts],
+      conditionalAlternatives: alternatives,
+      requiredInformation: [
+        "Confirm which clause governs or supersedes the other (explicit precedence/amendment).",
+        "Confirm whether multiple penalties stack or apply exclusively.",
+      ],
+      sources: [...notices, ...penalties].map((p) => ({ clauseId: p.clauseId, page: p.page ?? null })),
+      hasConflicts: true,
     };
   }
 
   if (notices.length === 0 || penalties.length === 0) {
     return {
       calculable: false,
+      ambiguous: false,
       estimatedPenalty: null,
+      currency: "INR",
       requiredNoticeDays: notices[0]?.days ?? null,
       shortfallDays: null,
       reason: "Insufficient explicit notice-period or penalty rules extracted from this document to compute a deterministic outcome.",
-      sources: [...notices, ...penalties].map((p) => p.clauseId),
-      hasConflicts: (digitalTwin?.conflicts?.length || 0) > 0,
+      sources: [...notices, ...penalties].map((p) => ({ clauseId: p.clauseId, page: p.page ?? null })),
+      hasConflicts: false,
     };
   }
 
+  // LL-021: Block deterministic calculations unless BOTH governing rules are VERIFIED_EXACT
   const governingNotice = notices[0];
   const governingPenalty = penalties[0];
-  const shortfallDays = Math.max(0, governingNotice.days - Number(noticeDaysProvided));
+  const unverifiedStatuses = new Set([
+    "CONTRADICTED",
+    "UNVERIFIED",
+    "VERIFIED_PARTIAL",
+    "INSUFFICIENT_EVIDENCE",
+    "IMAGE_EXTRACTED",
+  ]);
+  const noticeUnverified = !governingNotice.evidenceStatus || unverifiedStatuses.has(governingNotice.evidenceStatus) || governingNotice.evidenceStatus !== "VERIFIED_EXACT";
+  const penaltyUnverified = !governingPenalty.evidenceStatus || unverifiedStatuses.has(governingPenalty.evidenceStatus) || governingPenalty.evidenceStatus !== "VERIFIED_EXACT";
+
+  if ((noticeUnverified || penaltyUnverified) && allowUnverified !== true) {
+    const isContradicted =
+      governingNotice.evidenceStatus === "CONTRADICTED" ||
+      governingPenalty.evidenceStatus === "CONTRADICTED";
+    return {
+      calculable: false,
+      ambiguous: false,
+      estimatedPenalty: null,
+      currency: governingPenalty.currency || "INR",
+      requiredNoticeDays: null,
+      shortfallDays: null,
+      reason: isContradicted
+        ? "Governing notice or penalty rule failed evidence verification (CONTRADICTED). Cannot compute a reliable deterministic penalty."
+        : `Governing rules lack VERIFIED_EXACT source corroboration (notice: ${governingNotice.evidenceStatus || "MISSING"}, penalty: ${governingPenalty.evidenceStatus || "MISSING"}). Cannot compute a definitive financial outcome.`,
+      sources: [
+        { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, evidenceStatus: governingNotice.evidenceStatus || "UNVERIFIED" },
+        { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, evidenceStatus: governingPenalty.evidenceStatus || "UNVERIFIED" },
+      ],
+      hasConflicts: false,
+      requiredInformation: ["Manually verify the exact notice period and penalty clause in the source document."],
+    };
+  }
+
+  const shortfallDays = Math.max(0, governingNotice.days - parsedDays);
   const triggered = shortfallDays > 0;
 
   return {
     calculable: true,
+    ambiguous: false,
     estimatedPenalty: triggered ? governingPenalty.value : 0,
+    currency: governingPenalty.currency || "INR",
     requiredNoticeDays: governingNotice.days,
-    noticeDaysProvided: Number(noticeDaysProvided),
+    noticeDaysProvided: parsedDays,
     shortfallDays,
     triggered,
     formula: triggered
-      ? `(${noticeDaysProvided}d provided < ${governingNotice.days}d required) => ${governingPenalty.raw}`
-      : `(${noticeDaysProvided}d provided >= ${governingNotice.days}d required) => ₹0`,
+      ? `(${parsedDays}d provided < ${governingNotice.days}d required) => ${governingPenalty.raw}`
+      : `(${parsedDays}d provided >= ${governingNotice.days}d required) => ₹0`,
     basis: triggered
       ? `${shortfallDays} days short of ${governingNotice.days}-day notice (${governingNotice.clauseId}) triggers ${governingPenalty.raw} (${governingPenalty.clauseId}).`
-      : `Provided ${noticeDaysProvided} days meets the ${governingNotice.days}-day notice requirement (${governingNotice.clauseId}).`,
+      : `Provided ${parsedDays} days meets the ${governingNotice.days}-day notice requirement (${governingNotice.clauseId}).`,
     sources: [
-      { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, rule: `${governingNotice.days}-day notice` },
-      { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, rule: `${governingPenalty.raw} penalty` },
+      { clauseId: governingNotice.clauseId, page: governingNotice.page ?? null, rule: `${governingNotice.days}-day notice`, evidenceStatus: governingNotice.evidenceStatus },
+      { clauseId: governingPenalty.clauseId, page: governingPenalty.page ?? null, rule: `${governingPenalty.raw} penalty`, evidenceStatus: governingPenalty.evidenceStatus },
     ],
-    hasConflicts: (digitalTwin?.conflicts || []).some(
-      (c) => c.type === "NOTICE_PERIOD_CONFLICT" || c.type === "PENALTY_AMOUNT_CONFLICT"
-    ),
+    hasConflicts: false,
   };
 }
 

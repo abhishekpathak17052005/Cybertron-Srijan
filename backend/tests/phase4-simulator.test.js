@@ -69,12 +69,14 @@ describe("LegalLens 2.0 Phase 4 — Deterministic Simulation API", () => {
             title: "Termination Notice",
             pageNumber: 5,
             clauseText: "Either party may terminate with 45 days written notice.",
+            evidence: { status: "VERIFIED_EXACT", verifiedPage: 5 },
           },
           {
             clauseId: "CLAUSE_21",
             title: "Early Exit Penalty",
             pageNumber: 8,
             clauseText: "Early exit without required notice incurs a penalty of ₹30,000.",
+            evidence: { status: "VERIFIED_EXACT", verifiedPage: 8 },
           },
         ],
       });

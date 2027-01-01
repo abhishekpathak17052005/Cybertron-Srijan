@@ -1,0 +1,21 @@
+SYNTHETIC DEMONSTRATION CONTRACT — NOT A REAL LEGAL DOCUMENT
+============================================================
+RESIDENTIAL RENTAL AGREEMENT (VERSION 1.0)
+Effective Date: 2027-01-01
+Landlord: Fictional Properties Pvt. Ltd.
+Tenant: Demo Tenant (Aadhaar: XXXX-XXXX-1234 [REDACTED])
+
+CLAUSE 01 — MONTHLY RENT
+The Tenant shall pay a monthly rent of INR 25,000 on or before the 5th day of each calendar month.
+
+CLAUSE 02 — SECURITY DEPOSIT
+The Tenant shall deposit a refundable security deposit of INR 50,000 prior to taking possession. The Landlord shall refund the deposit within 30 days after peaceful handover, less verified unpaid dues or documented damages.
+
+CLAUSE 03 — TERMINATION NOTICE
+Either party may terminate this agreement prior to expiry by providing 60 days prior written notice to the other party.
+
+CLAUSE 04 — EARLY EXIT PENALTY
+If the Tenant terminates this agreement without completing the required 60 days written notice, the Tenant shall pay a fixed early exit penalty of INR 20,000.
+
+CLAUSE 05 — RENEWAL
+This agreement may be renewed for an additional 11 months by mutual written consent at least 30 days prior to expiry.

@@ -5,6 +5,8 @@
  * Clearly distinguishes evidence-backed observations from legal advice.
  */
 
+import { buildEvidenceEnvelope } from "./evidenceReliabilityLayer.js";
+
 function detectCategory(documentType = "", clauses = []) {
   const combined = `${documentType} ${clauses.map((c) => `${c.title || ""} ${c.category || ""}`).join(" ")}`.toLowerCase();
   if (/(marksheet|certificate|leaving|transcript|aadhaar|pan card|passport|invoice|receipt)/.test(combined)) {
@@ -139,18 +141,40 @@ const CHECKLISTS = {
   ],
 };
 
+const SUPPORTED_JURISDICTIONS = new Set(["IN"]);
+
 /**
- * Evaluate document clauses against jurisdiction-aware compliance checklist.
+ * Evaluate document clauses against jurisdiction-aware compliance checklist (Phase 7 & 10).
+ * Never silently applies Indian statutory checklists to unsupported jurisdictions.
  */
-export function evaluateCompliance({ documentType = "", clauses = [], jurisdiction = "IN" } = {}) {
+export function evaluateCompliance({ documentType = "", clauses = [], jurisdiction = "IN", region = "" } = {}) {
   const safeClauses = Array.isArray(clauses) ? clauses : [];
+  const normalizedJurisdiction = String(jurisdiction || "IN").toUpperCase();
+
+  if (!SUPPORTED_JURISDICTIONS.has(normalizedJurisdiction)) {
+    return {
+      jurisdiction: normalizedJurisdiction,
+      region: region || null,
+      category: detectCategory(documentType, safeClauses),
+      applicable: false,
+      complianceStatus: "JURISDICTION_UNSUPPORTED",
+      supportedJurisdictions: Array.from(SUPPORTED_JURISDICTIONS),
+      summary: { totalChecks: 0, passed: 0, warnings: 0, missing: 0 },
+      checks: [],
+      disclaimer: `Compliance rules for jurisdiction "${normalizedJurisdiction}" are not yet available. LegalLens does not apply Indian rules to unsupported jurisdictions.`,
+    };
+  }
+
   const category = detectCategory(documentType, safeClauses);
 
   if (category === "non_contract") {
     return {
-      jurisdiction,
+      jurisdiction: normalizedJurisdiction,
+      region: region || null,
       category,
       applicable: false,
+      complianceStatus: "NOT_APPLICABLE",
+      supportedJurisdictions: Array.from(SUPPORTED_JURISDICTIONS),
       summary: { totalChecks: 0, passed: 0, warnings: 0, missing: 0 },
       checks: [],
       disclaimer: "Uploaded document appears to be a non-contract record. Contract compliance checklists are not applicable.",
@@ -165,26 +189,31 @@ export function evaluateCompliance({ documentType = "", clauses = [], jurisdicti
   const checks = rules.map((rule) => {
     const matched = findMatchingClause(safeClauses, rule.regex);
     let status;
+    let complianceStatus;
     let finding;
     let requiresLegalReview = false;
 
     if (rule.invertFlag) {
       if (matched) {
-        status = "WARN";
+        status = "REVIEW_REQUIRED";
+        complianceStatus = "REVIEW_REQUIRED";
         finding = rule.foundText;
         requiresLegalReview = true;
         warnings += 1;
       } else {
-        status = "PASS";
+        status = "CLAUSE_DETECTED";
+        complianceStatus = "CLAUSE_DETECTED";
         finding = rule.missingText;
         passed += 1;
       }
     } else if (matched) {
-      status = "PASS";
+      status = "CLAUSE_DETECTED";
+      complianceStatus = "CLAUSE_DETECTED";
       finding = rule.foundText;
       passed += 1;
     } else {
-      status = rule.missingSeverity === "WARN" ? "MISSING" : "WARN";
+      status = rule.missingSeverity === "WARN" ? "MISSING" : "REVIEW_REQUIRED";
+      complianceStatus = rule.missingSeverity === "WARN" ? "MISSING_PROVISION" : "REVIEW_REQUIRED";
       finding = rule.missingText;
       requiresLegalReview = true;
       missing += 1;
@@ -194,18 +223,35 @@ export function evaluateCompliance({ documentType = "", clauses = [], jurisdicti
       id: rule.id,
       title: rule.title,
       status,
+      complianceStatus,
       source: rule.source,
-      jurisdiction,
+      jurisdiction: normalizedJurisdiction,
+      effectiveDate: rule.effectiveDate || "Verify current statutory version",
       finding,
       requiresLegalReview,
       matchedClauseId: matched ? (matched.clauseId || matched.id) : null,
+      evidenceBasis: "KEYWORD_RULE_MATCH",
+      effectiveDateVerified: false,
+      evidenceNote: "Checklist matching detects clause presence/keywords only; it does not certify legal compliance.",
+      reliability: buildEvidenceEnvelope({
+        conclusion: finding,
+        clauseRef: matched ? (matched.clauseId || matched.id) : null,
+        sourceExcerpt: matched ? (matched.clauseText || matched.text || null) : null,
+        page: matched ? (matched.evidence?.verifiedPage ?? matched.pageNumber ?? null) : null,
+        pageVerified: Boolean(matched?.evidence?.pageVerified),
+        rawStatus: complianceStatus === "CHECK_SATISFIED" ? "CHECK_SATISFIED" : complianceStatus,
+        uncertaintyReason: "Keyword-based checklist match only; substantive legal compliance requires advocate review.",
+      }),
     };
   });
 
   return {
-    jurisdiction,
+    jurisdiction: normalizedJurisdiction,
+    region: region || null,
     category,
     applicable: true,
+    complianceStatus: missing > 0 ? "MISSING_PROVISION" : warnings > 0 ? "REVIEW_REQUIRED" : "CLAUSE_DETECTED",
+    supportedJurisdictions: Array.from(SUPPORTED_JURISDICTIONS),
     summary: {
       totalChecks: checks.length,
       passed,
@@ -213,7 +259,7 @@ export function evaluateCompliance({ documentType = "", clauses = [], jurisdicti
       missing,
     },
     checks,
-    disclaimer: "Informational compliance checklist only — not legal advice. Confirm state-specific applicability with a qualified advocate.",
+    disclaimer: "Informational checklist matching only — not legal advice or compliance certification. Confirm state-specific applicability with a qualified advocate.",
   };
 }
 

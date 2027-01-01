@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import api, { analyzeDocument, queryChat, getTasks, toggleTask, createTask, purgeSession } from "../services/api";
+import api, { analyzeDocument, queryChat, getTasks, toggleTask, createTask, purgeSession, getDocumentSession } from "../services/api";
+import { isCachedSessionValid } from "../utils/sessionHelpers";
 
 export interface ClauseItem {
   id: string;
@@ -132,6 +133,8 @@ export interface DocumentData {
   documentName: string;
   documentType: string;
   sessionId: string;
+  ownerId?: string;
+  expiresAt?: string;
   authenticityAudit?: AuthenticityAudit;
   securityReport?: SecurityReport;
   evidenceSummary?: {
@@ -248,7 +251,17 @@ const emptyDocumentData: DocumentData = {
   },
   tasks: [],
 };
-interface DocumentContextType {
+export interface PurgeResult {
+  success: boolean;
+  partialFailure?: boolean;
+  retryable?: boolean;
+  clearedStores?: string[];
+  failedStores?: string[];
+  receipt?: Record<string, any> | null;
+  error?: string;
+}
+
+export interface DocumentContextType {
   documentData: DocumentData;
   sessionId: string;
   isAnalyzing: boolean;
@@ -256,10 +269,32 @@ interface DocumentContextType {
   uploadStage: string;
   uploadError: string | null;
   tasks: TaskItem[];
-  uploadDocument: (file: File, email?: string, redactPii?: boolean) => Promise<boolean>;
-  purgeCurrentSession: () => Promise<Record<string, any> | null>;
+  uploadDocument: (file: File, email?: string, redactPii?: boolean, allowUnredactedImageAI?: boolean) => Promise<boolean>;
+  loadSession: (targetSessionId: string) => Promise<boolean>;
+  clearActiveDocumentState: () => void;
+  purgeCurrentSession: () => Promise<PurgeResult>;
   verifyDocumentAuthenticity: (file: File) => Promise<AuthenticityAudit | null>;
-  askCopilot: (question: string) => Promise<{ answer: string; citations: any[]; connectedClauses: string[] }>;
+  askCopilot: (question: string) => Promise<{
+    answer: string;
+    citations: any[];
+    connectedClauses: string[];
+    evidenceAssessment?: {
+      confidence: string;
+      insufficientEvidence: boolean;
+      verifiedCount: number;
+      partialCount: number;
+      contradictedCount: number;
+      unverifiedCount: number;
+      note: string;
+    };
+    claims?: Array<{
+      text: string;
+      status: string;
+      supportedBySource: boolean;
+      matchedClauseId: string | null;
+      contradictions?: string[];
+    }>;
+  }>;
   toggleTaskStatus: (taskId: string) => Promise<void>;
   addNewTask: (title: string, deadline: string, clauseRef?: string) => Promise<void>;
 }
@@ -271,8 +306,23 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const cached = sessionStorage.getItem("legallens_active_doc");
     if (cached) {
       try {
-        return JSON.parse(cached);
-      } catch {}
+        const parsed = JSON.parse(cached);
+        let activeUserId: string | null = null;
+        try {
+          const savedUserRaw = localStorage.getItem("legallens_user");
+          if (savedUserRaw) activeUserId = JSON.parse(savedUserRaw)?.id || null;
+        } catch {
+          activeUserId = null;
+        }
+        // Strictly reject incomplete, expired, or cross-user cached sessions (LL-026)
+        if (!isCachedSessionValid(parsed, activeUserId)) {
+          sessionStorage.removeItem("legallens_active_doc");
+          return emptyDocumentData;
+        }
+        return parsed;
+      } catch {
+        sessionStorage.removeItem("legallens_active_doc");
+      }
     }
     return emptyDocumentData;
   });
@@ -284,17 +334,37 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [uploadStage, setUploadStage] = useState("");
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Sync tasks from backend on mount
+  // Revalidate restored session against backend & sync tasks (LL-026)
   useEffect(() => {
-    if (!sessionId) { setTasks([]); return; } getTasks(sessionId).then((res) => {
-        if (res.success && Array.isArray(res.tasks)) {
-          setTasks(res.tasks);
-        }
+    if (!sessionId) { setTasks([]); return; }
+    let cancelled = false;
+    getDocumentSession(sessionId)
+      .then(() => {
+        if (cancelled) return;
+        return getTasks(sessionId).then((res) => {
+          if (!cancelled && res.success && Array.isArray(res.tasks)) {
+            setTasks(res.tasks);
+          }
+        });
       })
-      .catch(() => {});
+      .catch((err) => {
+        const status = err?.response?.status;
+        if (!cancelled && (status === 401 || status === 403 || status === 404 || status === 409)) {
+          sessionStorage.removeItem("legallens_active_doc");
+          setDocumentData(emptyDocumentData);
+          setSessionId("");
+          setTasks([]);
+        }
+      });
+    return () => { cancelled = true; };
   }, [sessionId]);
 
-  const uploadDocument = async (file: File, email?: string, redactPii = true): Promise<boolean> => {
+  const uploadDocument = async (
+    file: File,
+    email?: string,
+    redactPii = true,
+    allowUnredactedImageAI = false
+  ): Promise<boolean> => {
     setIsAnalyzing(true);
     setUploadProgress(10);
     setUploadStage("Allocating RAM buffer (Zero-Disk privacy)...");
@@ -313,7 +383,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const res = await analyzeDocument(file, email, (pct) => {
         if (pct < 30) setUploadProgress(pct);
-      }, redactPii);
+      }, redactPii, allowUnredactedImageAI);
 
       clearTimeout(stepTimer1);
       clearTimeout(stepTimer2);
@@ -342,6 +412,8 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           documentName: res.documentName || file.name,
           documentType: res.documentType || "Analyzed Contract",
           sessionId: res.sessionId,
+          ownerId: res.ownerId,
+          expiresAt: res.expiresAt,
           authenticityAudit: res.authenticityAudit || documentData.authenticityAudit,
           securityReport: res.securityReport,
           evidenceSummary: res.evidenceSummary,
@@ -412,15 +484,73 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  const purgeCurrentSession = async (): Promise<Record<string, any> | null> => {
-    const activeId = sessionId;
-    let receipt: Record<string, any> | null = null;
-    if (activeId) { try { const res = await purgeSession(activeId); receipt = res.receipt || null; } catch {} }
+  const loadSession = async (targetSessionId: string): Promise<boolean> => {
+    try {
+      const res = await getDocumentSession(targetSessionId);
+      if (res?.success && res?.sessionId) {
+        const loaded: DocumentData = {
+          ...emptyDocumentData,
+          ...res,
+        };
+        setDocumentData(loaded);
+        setSessionId(res.sessionId);
+        if (Array.isArray(res.tasks)) setTasks(res.tasks);
+        sessionStorage.setItem("legallens_active_doc", JSON.stringify(loaded));
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const clearActiveDocumentState = () => {
     sessionStorage.removeItem("legallens_active_doc");
     setDocumentData(emptyDocumentData);
     setSessionId("");
     setTasks([]);
-    return receipt;
+  };
+
+  const purgeCurrentSession = async (): Promise<PurgeResult> => {
+    const activeId = sessionId;
+    if (!activeId) {
+      return { success: false, error: "No active session to purge." };
+    }
+    try {
+      const res = await purgeSession(activeId);
+      // Only clear local session when backend confirms complete deletion WITH a signed receipt (LL-011)
+      if (res?.success === true && res?.receipt?.signature) {
+        sessionStorage.removeItem("legallens_active_doc");
+        setDocumentData(emptyDocumentData);
+        setSessionId("");
+        setTasks([]);
+        return {
+          success: true,
+          receipt: res.receipt,
+          clearedStores: res.clearedStores || [],
+        };
+      }
+      return {
+        success: false,
+        partialFailure: Boolean(res?.partialFailure),
+        retryable: Boolean(res?.retryable),
+        clearedStores: res?.clearedStores || [],
+        failedStores: res?.failedStores || [],
+        receipt: null,
+        error: res?.error || "Purge could not be verified (missing completion receipt).",
+      };
+    } catch (err: any) {
+      const data = err?.response?.data;
+      return {
+        success: false,
+        partialFailure: Boolean(data?.partialFailure),
+        retryable: Boolean(data?.retryable ?? true),
+        clearedStores: data?.clearedStores || [],
+        failedStores: data?.failedStores || [],
+        receipt: null,
+        error: data?.error || err?.message || "Failed to reach server to purge session.",
+      };
+    }
   };
 
   const askCopilot = async (question: string) => {
@@ -467,6 +597,8 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         uploadError,
         tasks,
         uploadDocument,
+        loadSession,
+        clearActiveDocumentState,
         verifyDocumentAuthenticity,
         purgeCurrentSession,
         askCopilot,

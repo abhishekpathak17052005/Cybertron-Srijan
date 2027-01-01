@@ -2,24 +2,33 @@ import crypto from "node:crypto";
 import { isConnected } from "../config/db.js";
 import User from "../models/User.js";
 
+import { getJwtSecret } from "../config/secrets.js";
+
 const TOKEN_TTL_SECONDS = 24 * 60 * 60; // 24 hours
 const MAX_REVOKED_TOKENS = 5000;
-const DEV_FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
 
 // In-memory fallback stores for offline dev and deterministic CI tests
 const memoryUsersByEmail = new Map();
 const memoryUsersById = new Map();
 // Map<jti, expTimestampSeconds> for immediate logout revocation
 const revokedTokens = new Map();
+// Map<tokenHash, { userId, email, used, expiresAt, issuedAt }> for hashed one-time email verification (LL-050)
+const emailVerificationTokens = new Map();
+const emailVerifyLastSentByUser = new Map();
+const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
+const EMAIL_VERIFY_COOLDOWN_MS = 60 * 1000;
+const MAX_VERIFY_TOKENS = 2000;
 
-function getJwtSecret() {
-  if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 16) {
-    return process.env.JWT_SECRET;
-  }
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("JWT_SECRET environment variable (min 16 chars) is required in production.");
-  }
-  return DEV_FALLBACK_SECRET;
+function hashOpaqueToken(rawToken) {
+  return crypto.createHash("sha256").update(String(rawToken)).digest("hex");
+}
+
+function safeTokenEquals(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function base64UrlEncode(input) {
@@ -142,6 +151,8 @@ function toPublicUser(doc) {
     id: (doc._id ? doc._id.toString() : doc.id),
     name: doc.name,
     email: doc.email,
+    emailVerified: Boolean(doc.emailVerified),
+    emailVerifiedAt: doc.emailVerifiedAt ? new Date(doc.emailVerifiedAt).toISOString() : null,
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : new Date().toISOString(),
   };
 }
@@ -176,6 +187,8 @@ export async function registerUser({ name, email, password }) {
     name: cleanName,
     email: normalizedEmail,
     passwordHash,
+    emailVerified: false,
+    emailVerifiedAt: null,
     createdAt: new Date().toISOString(),
   };
   memoryUsersByEmail.set(normalizedEmail, user);
@@ -222,12 +235,130 @@ export async function getUserById(userId) {
 }
 
 /**
+ * Issue a one-time email verification token for an authenticated user (LL-050).
+ * Stores only the SHA-256 hash, enforces cooldown (outside test) and bounded storage,
+ * and invalidates any prior active verification token for the same user.
+ */
+export async function issueEmailVerificationToken(userId, ttlMs = EMAIL_VERIFY_TTL_MS) {
+  const user = await getUserById(userId);
+  if (!user) {
+    const err = new Error("Account not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const now = Date.now();
+  // LL-059: Prune expired entries & bound cooldown map size.
+  for (const [uid, ts] of emailVerifyLastSentByUser.entries()) {
+    if (now - ts >= EMAIL_VERIFY_COOLDOWN_MS) emailVerifyLastSentByUser.delete(uid);
+  }
+  const lastSent = emailVerifyLastSentByUser.get(user.id) || 0;
+  if (process.env.NODE_ENV !== "test" && now - lastSent < EMAIL_VERIFY_COOLDOWN_MS) {
+    const err = new Error("Please wait 60 seconds before requesting another verification email.");
+    err.statusCode = 429;
+    throw err;
+  }
+  if (emailVerifyLastSentByUser.size >= MAX_VERIFY_TOKENS) {
+    const oldestUid = emailVerifyLastSentByUser.keys().next().value;
+    if (oldestUid) emailVerifyLastSentByUser.delete(oldestUid);
+  }
+
+  for (const [tokHash, rec] of emailVerificationTokens.entries()) {
+    if (rec.userId === user.id || now >= rec.expiresAt || rec.used) {
+      emailVerificationTokens.delete(tokHash);
+    }
+  }
+  if (emailVerificationTokens.size >= MAX_VERIFY_TOKENS) {
+    const oldest = emailVerificationTokens.keys().next().value;
+    if (oldest) emailVerificationTokens.delete(oldest);
+  }
+
+  const token = crypto.randomBytes(24).toString("hex");
+  const tokenHash = hashOpaqueToken(token);
+  const expiresAt = now + ttlMs;
+  emailVerificationTokens.set(tokenHash, {
+    userId: user.id,
+    email: user.email,
+    used: false,
+    issuedAt: now,
+    expiresAt,
+  });
+  emailVerifyLastSentByUser.set(user.id, now);
+  return {
+    token,
+    userId: user.id,
+    email: user.email,
+    expiresAt: new Date(expiresAt).toISOString(),
+  };
+}
+
+/**
+ * Verify and consume a hashed one-time email verification token atomically (LL-060).
+ * Deletes the token synchronously BEFORE any async DB lookup so concurrent requests
+ * cannot both pass the initial check.
+ */
+export async function verifyEmailToken(token) {
+  if (typeof token !== "string" || token.length < 16) {
+    const err = new Error("Invalid or expired verification token.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const incomingHash = hashOpaqueToken(token);
+  let matchedHash = null;
+  let rec = null;
+  for (const [storedHash, value] of emailVerificationTokens.entries()) {
+    if (safeTokenEquals(storedHash, incomingHash)) {
+      matchedHash = storedHash;
+      rec = value;
+      break;
+    }
+  }
+  if (!rec || rec.used || Date.now() >= rec.expiresAt) {
+    const err = new Error("Invalid, expired, or already used verification token.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // LL-060: Consume synchronously BEFORE any await to prevent concurrent replay races.
+  rec.used = true;
+  emailVerificationTokens.delete(matchedHash);
+  const now = new Date();
+
+  if (isConnected()) {
+    // Atomic conditional update bound to the account's current email address.
+    const updated = await User.findOneAndUpdate(
+      { _id: rec.userId, email: rec.email },
+      { $set: { emailVerified: true, emailVerifiedAt: now } },
+      { new: true }
+    ).lean();
+    if (!updated) {
+      const err = new Error("Verification token no longer matches an active account email.");
+      err.statusCode = 400;
+      throw err;
+    }
+    return toPublicUser(updated);
+  }
+
+  const memUser = memoryUsersById.get(rec.userId);
+  if (!memUser || memUser.email !== rec.email) {
+    const err = new Error("Verification token no longer matches an active account email.");
+    err.statusCode = 400;
+    throw err;
+  }
+  memUser.emailVerified = true;
+  memUser.emailVerifiedAt = now.toISOString();
+  return toPublicUser(memUser);
+}
+
+/**
  * Reset in-memory auth stores (for deterministic automated tests only).
  */
 export function _resetAuthMemoryStores() {
   memoryUsersByEmail.clear();
   memoryUsersById.clear();
   revokedTokens.clear();
+  emailVerificationTokens.clear();
+  emailVerifyLastSentByUser.clear();
 }
 
 export default {
@@ -239,5 +370,7 @@ export default {
   registerUser,
   authenticateUser,
   getUserById,
+  issueEmailVerificationToken,
+  verifyEmailToken,
   _resetAuthMemoryStores,
 };
